@@ -122,19 +122,37 @@ input:focus{border-color:var(--blue)}
 .choice:active:not(:disabled){transform:scale(.96)}
 .choice.sel{background:var(--amber);transform:translateY(3px);box-shadow:0 1px 0 var(--line)}
 .waiting{text-align:center;font-size:15px;font-weight:700;margin-top:10px;min-height:22px;line-height:1.45;overflow-wrap:anywhere}
-.reveal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:8px}
+.reveal-status{
+  min-height:24px;margin:2px 0 10px;text-align:center;color:var(--muted);
+  font-size:15px;font-weight:800;line-height:1.45;overflow-wrap:anywhere;
+}
+.reveal-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.reveal-grid[data-count="1"]{grid-template-columns:minmax(0,180px);justify-content:center}
+.reveal-grid[data-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
+.reveal-grid[data-count="5"],.reveal-grid[data-count="6"],
+.reveal-grid[data-count="7"],.reveal-grid[data-count="8"]{
+  grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;
+}
 .reveal{
   background:#fff;border:3px solid var(--line);border-radius:15px;padding:8px 3px;text-align:center;
-  opacity:0;transform:scale(.7) translateY(12px);min-width:0;
+  opacity:0;visibility:hidden;transform:scale(.7) translateY(12px);min-width:0;
 }
-.reveal.show{opacity:1;transform:none;transition:opacity .25s,transform .3s cubic-bezier(.2,1.6,.4,1)}
-.reveal img{width:56px;height:56px;object-fit:contain;border-radius:9px}
-.reveal .nm{font-weight:900;font-size:15px;word-break:break-all;line-height:1.3}
+.reveal.show{
+  opacity:1;visibility:visible;transform:none;
+  transition:opacity .25s,transform .3s cubic-bezier(.2,1.6,.4,1),visibility 0s;
+}
+/* 被淘汰只可以喺正式揭曉之後變淡；未有 .show 之前必須完全隱藏，
+   否則淘汰卡會喺大合唱期間偷步出現，勝出卡反而未出現。 */
+.reveal.out.show{opacity:.62}
+.reveal.me{background:#fff8dc;box-shadow:inset 0 0 0 3px var(--amber)}
+.reveal img{width:min(56px,100%);height:auto;aspect-ratio:1;object-fit:contain;border-radius:9px}
+.reveal .nm{font-weight:900;font-size:15px;overflow-wrap:anywhere;line-height:1.3}
 .reveal .mv{color:var(--muted);font-weight:700;font-size:14px}
-.reveal.out{opacity:.55}
-.reveal.out.show{opacity:.55}
-.reveal .badge{display:inline-block;margin-top:3px;font-size:12px;font-weight:800;border:2px solid var(--line);border-radius:999px;padding:1px 7px;background:#d9f5e5;white-space:nowrap}
+.reveal .badge{display:inline-block;margin-top:3px;font-size:11.5px;font-weight:800;border:2px solid var(--line);border-radius:999px;padding:1px 5px;background:#d9f5e5;white-space:nowrap}
 .reveal .badge.outb{background:#ffe0dd}
+.reveal-actions{display:flex;gap:8px;margin-top:10px}
+.reveal-actions .btn{flex:1;min-width:0;margin:0;padding-left:6px;padding-right:6px;font-size:14px}
+#resultCard{scroll-margin-top:10px}
 .result{font-size:16px;line-height:1.6;overflow-wrap:anywhere}
 .result .big{font-size:20px;font-weight:900}
 .champ{text-align:center;padding:4px 0 0}
@@ -288,10 +306,14 @@ input:focus{border-color:var(--blue)}
   <section class="page" id="page4">
     <div class="card">
       <h2>🎵 包剪揼大合唱！</h2>
-      <div class="reveal-grid" id="revealGrid"></div>
-      <button class="btn ghost small" id="chorusBtn">🔊 再播一次大合唱</button>
+      <p class="reveal-status" id="revealStatus" aria-live="polite">大合唱播放中，播完先揭曉…</p>
+      <div class="reveal-grid" id="revealGrid" data-count="0"></div>
+      <div class="reveal-actions">
+        <button class="btn ghost small" id="chorusBtn">🔊 再播一次大合唱</button>
+        <button class="btn ghost small leave-home">🏠 離開／重設返首頁</button>
+      </div>
     </div>
-    <div class="card" id="resultCard" style="visibility:hidden">
+    <div class="card" id="resultCard" style="display:none">
       <div class="result" id="resultBox"></div>
       <button class="btn" id="nextBtn">下一輪 ➜</button>
       <div class="waiting" id="wait4"></div>
@@ -299,7 +321,6 @@ input:focus{border-color:var(--blue)}
         <p class="hint">房主工具（有人斷線卡住先用）：</p>
         <button class="btn ghost small" id="forceNextBtn">⚠️ 唔等啦，強制去下一輪</button>
       </div>
-      <button class="btn ghost small leave-home">🏠 離開房間／重設返首頁</button>
     </div>
   </section>
 
@@ -340,7 +361,7 @@ input:focus{border-color:var(--blue)}
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.13.6";
+var APP_VERSION = "v2026.12.13.7";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
 /* 版本號碼顯示：首頁標題下嘅徽章 + Debug 欄（每一頁都見到） */
@@ -457,7 +478,8 @@ function roomRef(code){ return db.ref("rooms/"+code); }
 /* ============ 本機狀態 ============ */
 var S = {
   code:null, myId:null, myName:null, room:null,
-  page:1, revealKey:null, champPlayedKey:null,
+  page:1, revealKey:null, revealOrder:[], revealShown:0, revealPhase:"idle",
+  revealTimers:[], champPlayedKey:null,
   advancing:false, finishing:false, recording:null,
   localAudio:{choice:null, win:null}, readyLogged:false, readySent:false,
   audioStats:{choice:null,win:null},
@@ -467,9 +489,15 @@ var S = {
 function saveSession(){
   try{ sessionStorage.setItem("bao_session", JSON.stringify({code:S.code,myId:S.myId,myName:S.myName})); }catch(e){}
 }
+function resetRevealState(){
+  (S.revealTimers||[]).forEach(function(t){ clearTimeout(t); });
+  S.revealKey=null; S.revealOrder=[]; S.revealShown=0;
+  S.revealPhase="idle"; S.revealTimers=[];
+}
 function clearSession(){
   try{ sessionStorage.removeItem("bao_session"); }catch(e){}
-  S.code=null; S.myId=null; S.room=null; S.revealKey=null; S.champPlayedKey=null;
+  resetRevealState();
+  S.code=null; S.myId=null; S.room=null; S.champPlayedKey=null;
   S.localAudio={choice:null,win:null}; S.readyLogged=false; S.readySent=false;
   S.audioStats={choice:null,win:null};
   S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
@@ -491,12 +519,15 @@ function nameOf(room,id){
   return p?p.name:"（已離開）";
 }
 function showPage(n){
-  if(S.page!==n) dbg("去第 "+n+" 頁");
+  var changed=S.page!==n;
+  if(changed) dbg("去第 "+n+" 頁");
   S.page=n;
   for(var i=1;i<=5;i++) $("page"+i).classList.toggle("active", i===n);
   var bg=$("bgImg");
   if(bg.dataset.cur!==BG[n]){ bg.dataset.cur=BG[n]; bg.dataset.fb=0; bg.onerror=function(){imgFallback(bg);}; bg.src=BG[n]; }
-  window.scrollTo(0,0);
+  /* Firebase 每次同步都會 render；只有真正轉頁先捲返頂，
+     否則揭曉完成後一有其他人撳下一輪，結果窗又會被捲走。 */
+  if(changed) window.scrollTo(0,0);
 }
 function setMsg(id,text,cls){ var el=$(id); el.textContent=text||""; el.className="msg "+(cls||""); }
 
@@ -530,7 +561,7 @@ function enterRoom(code, myId, name){
   S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
   S.audioStats={choice:null,win:null};
   S.localAudio={choice:null,win:null}; S.identicalWarnedFor=null;
-  S.readySent=false; S.readyLogged=false; S.revealKey=null; S.champPlayedKey=null;
+  S.readySent=false; S.readyLogged=false; resetRevealState(); S.champPlayedKey=null;
   dbg("進入房間 "+code+"，我係 "+name+"（"+myId+"）");
   subscribe(code);
 }
@@ -1343,24 +1374,46 @@ function decodeClip(dataUrl){
 }
 function playChorus(onDone){
   var room=S.room;
-  if(!room){ if(onDone) onDone(); return; }
+  var finished=false, started=false;
+  function finish(reason){
+    if(finished) return;
+    finished=true;
+    dbg("🎵 大合唱結束"+(reason?"（"+reason+"）":"")+"，而家先可以揭曉");
+    if(onDone) onDone();
+  }
+  if(!room){ dbg("🎵 大合唱開始：未有房間資料，跳過播放"); setTimeout(function(){finish("冇房間資料");},300); return; }
   var ids=aliveIds(room);
   var clips=ids.map(function(id){
     var p=room.players[id];
     return {id:id,name:p.name,audio:p.audioChoice};
   }).filter(function(c){return c.audio;});
-  if(!clips.length){ dbg("冇存活玩家嘅音訊可以播"); if(onDone) setTimeout(onDone,300); return; }
+  if(!clips.length){
+    dbg("🎵 大合唱開始：冇存活玩家嘅音訊可以播");
+    setTimeout(function(){finish("冇音訊");},300);
+    return;
+  }
   var ctx;
   try{ ctx=getCtx(); }
   catch(e){
+    dbg("🎵 大合唱開始：建立 AudioContext 失敗，跳過播放");
     dbg("❌ 大合唱建立 AudioContext 失敗："+errText(e));
-    if(onDone) setTimeout(onDone,300);
+    setTimeout(function(){finish("音訊引擎失敗");},300);
     return;
   }
+  dbg("🎵 大合唱準備："+clips.length+" 把聲（"+clips.map(function(c){return c.name;}).join("、")+
+      "），所有出拳卡保持隱藏");
   dbg("大合唱音訊引擎狀態：AudioContext="+ctx.state+"，sampleRate="+ctx.sampleRate+"Hz");
+  /* 解碼萬一卡住都唔可以令揭曉永遠唔出現；逾時後唔再遲到開播。 */
+  setTimeout(function(){
+    if(!started&&!finished){
+      dbg("⚠️ 大合唱解碼等咗 6 秒仍未開始，跳過今次播放");
+      finish("解碼逾時");
+    }
+  },6000);
   Promise.all(clips.map(function(c){
     return decodeClip(c.audio).catch(function(e){ dbg("❌ 解碼 "+c.name+" 把聲失敗："+errText(e)); return null; });
   })).then(function(buffers){
+    if(finished) return;
     var startAt=ctx.currentTime+0.06, played=0;
     buffers.forEach(function(buf,i){
       if(!buf) return;
@@ -1372,19 +1425,29 @@ function playChorus(onDone){
       src.connect(gain); gain.connect(ctx.destination);
       src.start(startAt); played++;
     });
-    dbg("🎵 大合唱："+played+" 把聲同時播放（"+clips.map(function(c){return c.name;}).join("、")+"）");
+    started=true;
+    var dur=buffers.reduce(function(m,b){return b?Math.max(m,b.duration):m;},0)||3;
+    dbg("🎵 大合唱開始播放："+played+" 把聲同時播放（"+
+        clips.map(function(c){return c.name;}).join("、")+"），約 "+dur.toFixed(1)+" 秒");
     if(ctx.state!=="running") dbg("⚠️ 音訊被瀏覽器暫停，請撳「再播一次大合唱」");
-    if(onDone){
-      var dur=buffers.reduce(function(m,b){return b?Math.max(m,b.duration):m;},0)||3;
-      dbg("大合唱約 "+dur.toFixed(1)+" 秒，播完先揭曉");
-      setTimeout(onDone, dur*1000+150);
-    }
+    setTimeout(function(){ finish("播放完成"); }, dur*1000+210);
   }).catch(function(e){
     dbg("❌ 大合唱播放失敗："+errText(e));
-    if(onDone) setTimeout(onDone,300);
+    setTimeout(function(){finish("播放失敗");},300);
   });
 }
-$("chorusBtn").onclick=function(){ playChorus(); };
+$("chorusBtn").onclick=function(){
+  var btn=this;
+  if(btn.disabled) return;
+  btn.disabled=true;
+  btn.textContent="🎵 大合唱播放中…";
+  if(S.revealPhase==="complete") $("revealStatus").textContent="大合唱重播中，卡片保持顯示…";
+  playChorus(function(){
+    btn.disabled=false;
+    btn.textContent="🔊 再播一次大合唱";
+    if(S.revealPhase==="complete") $("revealStatus").textContent="全部揭曉完成！";
+  });
+};
 $("playChampBtn").onclick=function(){
   var room=S.room; if(!room||!room.championId) return;
   var champ=room.players[room.championId];
@@ -1561,47 +1624,116 @@ function renderChoosing(room,all,alive,chosenCount){
       ? "你出咗「"+MOVE[myChoice].label+"」，等緊 "+waitingNames.join("、")+"（"+chosenCount+"/"+alive.length+"）"
       : "存活玩家："+alive.map(function(id){return nameOf(room,id);}).join("、");
 }
+function revealOrder(alive){
+  var order=alive.slice();
+  var meIdx=order.indexOf(S.myId);
+  if(meIdx>0){ order.splice(meIdx,1); order.unshift(S.myId); }
+  return order;
+}
+function buildRevealGrid(room,res,order,shownCount){
+  var grid=$("revealGrid");
+  grid.dataset.count=String(order.length);
+  grid.innerHTML=order.map(function(id,i){
+    var mv=res.choices[id], out=res.eliminated.indexOf(id)>=0, shown=i<shownCount;
+    return '<div class="reveal'+(out?" out":"")+(id===S.myId?" me":"")+(shown?" show":"")+
+      '" data-pid="'+esc(id)+'" aria-hidden="'+(shown?"false":"true")+'">'+
+      '<img src="'+MOVE[mv].img+'" alt="'+MOVE[mv].label+'" onerror="imgFallback(this)">'+
+      '<div class="nm">'+esc(nameOf(room,id))+(id===S.myId?"（你）":"")+"</div>"+
+      '<div class="mv">'+MOVE[mv].label+"</div>"+
+      '<span class="badge'+(out?" outb":"")+'">'+(res.draw?"打和":out?"被淘汰":"進入下一輪")+"</span></div>";
+  }).join("");
+}
+function ensureRevealGrid(room,res,order){
+  var grid=$("revealGrid");
+  var ok=grid.children.length===order.length&&order.every(function(id,i){
+    return grid.children[i]&&grid.children[i].dataset.pid===id;
+  });
+  if(!ok){
+    /* 房間同步再 render 時唔可以洗走已經揭曉嘅卡；格唔完整就按
+       已揭曉數目重建，唔重播大合唱，亦唔會提早揭未到嘅人。 */
+    buildRevealGrid(room,res,order,S.revealShown);
+    dbg("揭曉卡格已修復：保留 "+S.revealShown+"/"+order.length+" 張已揭曉卡");
+  }
+  if(S.revealPhase==="complete") $("resultCard").style.display="block";
+}
 function renderReveal(room,all,alive){
   var res=computeResult(room); if(!res) return;
   var key=S.code+"_"+room.setNumber+"_"+room.roundNumber;
-  var grid=$("revealGrid");
+  var order=revealOrder(alive);
   if(S.revealKey!==key){
+    (S.revealTimers||[]).forEach(function(t){ clearTimeout(t); });
     S.revealKey=key;
-    dbg("全部存活玩家出齊拳："+res.alive.map(function(id){
-      return nameOf(room,id)+"="+MOVE[res.choices[id]].label;}).join("，"));
-    dbg("本機運算結果："+(res.draw?"打和，冇人淘汰"
-      : "淘汰 "+res.eliminated.map(function(id){return nameOf(room,id);}).join("、")+
-        (res.setWinner?"；"+nameOf(room,res.setWinner)+" 贏鋪":"")+
-        (res.champion?"；冠軍誕生":"")));
-    /* 次序：自己行先，其餘跟入房次序，每隔 0.8 秒揭一個 */
-    var order=alive.slice();
-    var meIdx=order.indexOf(S.myId);
-    if(meIdx>0){ order.splice(meIdx,1); order.unshift(S.myId); }
-    grid.innerHTML=order.map(function(id){
-      var mv=res.choices[id], out=res.eliminated.indexOf(id)>=0;
-      return '<div class="reveal'+(out?" out":"")+'" data-pid="'+esc(id)+'">'+
-        '<img src="'+MOVE[mv].img+'" alt="'+MOVE[mv].label+'" onerror="imgFallback(this)">'+
-        '<div class="nm">'+esc(nameOf(room,id))+(id===S.myId?"（你）":"")+"</div>"+
-        '<div class="mv">'+MOVE[mv].label+"</div>"+
-        '<span class="badge'+(out?" outb":"")+'">'+(res.draw?"打和":out?"被淘汰":"進入下一輪")+"</span></div>";
-    }).join("");
-    $("resultCard").style.visibility="hidden";
-    /* A 版次序：先播晒存活玩家大合唱，播完先揭自己，
-       其餘玩家再逐個隔 0.8 秒出現 */
+    S.revealOrder=order.slice();
+    S.revealShown=0;
+    S.revealPhase="chorus";
+    S.revealTimers=[];
+    buildRevealGrid(room,res,order,0);
+    /* display:none 先唔會留低一個隱形結果窗佔住成版空白。 */
+    $("resultCard").style.display="none";
+    $("revealStatus").textContent="🎵 大合唱播放中，播完先揭曉…";
+    var chorusBtn=$("chorusBtn");
+    chorusBtn.disabled=true;
+    chorusBtn.textContent="🎵 大合唱播放中…";
+    /* 大合唱前 debug 只寫人數同次序，唔寫任何人出咩拳／邊個淘汰。 */
+    dbg("全部 "+order.length+" 位存活玩家出齊拳，揭曉次序："+
+        order.map(function(id){return nameOf(room,id)+(id===S.myId?"（你）":"");}).join(" → "));
     dbg("🎵 先播晒大合唱，播完先揭曉（自己先，其餘每隔 0.8 秒）");
     playChorus(function(){
       if(S.revealKey!==key) return;
+      S.revealPhase="revealing";
+      $("revealStatus").textContent="大合唱播完，揭曉緊…";
+      if(!order.length){
+        S.revealPhase="complete";
+        $("resultCard").style.display="block";
+        chorusBtn.disabled=false;
+        chorusBtn.textContent="🔊 再播一次大合唱";
+        dbg("✅ 揭曉完成：0 張卡，結果窗已顯示");
+        return;
+      }
       order.forEach(function(id,i){
-        setTimeout(function(){
+        var timer=setTimeout(function(){
           if(S.revealKey!==key) return;
-          var el=grid.children[i];
-          if(el) el.classList.add("show");
-          dbg("揭曉："+nameOf(room,id)+" 出"+MOVE[res.choices[id]].label);
-          if(i===order.length-1)
-            setTimeout(function(){ $("resultCard").style.visibility="visible"; },450);
+          var grid=$("revealGrid"), el=null;
+          for(var j=0;j<grid.children.length;j++){
+            if(grid.children[j].dataset.pid===id){ el=grid.children[j]; break; }
+          }
+          if(el){
+            el.classList.add("show");
+            el.setAttribute("aria-hidden","false");
+          }
+          S.revealShown=Math.max(S.revealShown,i+1);
+          dbg("揭曉 "+(i+1)+"/"+order.length+"："+nameOf(room,id)+
+              (id===S.myId?"（你）":"")+" 出"+MOVE[res.choices[id]].label);
+          $("revealStatus").textContent=i===order.length-1
+            ? "全部出拳已揭曉！"
+            : "已揭曉 "+(i+1)+"/"+order.length+"，下一位…";
+          if(i===order.length-1){
+            var doneTimer=setTimeout(function(){
+              if(S.revealKey!==key) return;
+              S.revealPhase="complete";
+              S.revealShown=order.length;
+              var resultCard=$("resultCard");
+              resultCard.style.display="block";
+              chorusBtn.disabled=false;
+              chorusBtn.textContent="🔊 再播一次大合唱";
+              $("revealStatus").textContent="全部揭曉完成！";
+              dbg("✅ 揭曉完成："+order.length+" 張卡全部顯示，結果窗已出現");
+              dbg("本機運算結果："+(res.draw?"打和，冇人淘汰"
+                : "進入下一輪 "+res.survivors.map(function(x){return nameOf(room,x);}).join("、")+
+                  "；淘汰 "+res.eliminated.map(function(x){return nameOf(room,x);}).join("、")+
+                  (res.setWinner?"；"+nameOf(room,res.setWinner)+" 贏鋪":"")+
+                  (res.champion?"；冠軍誕生":"")));
+              try{ resultCard.scrollIntoView({behavior:"smooth",block:"nearest"}); }
+              catch(e){ resultCard.scrollIntoView(); }
+            },450);
+            S.revealTimers.push(doneTimer);
+          }
         }, i*800);
+        S.revealTimers.push(timer);
       });
     });
+  }else{
+    ensureRevealGrid(room,res,order);
   }
   var html="";
   if(res.draw) html='<div class="big">🤝 打和！</div><div>大家出嘅拳分唔出勝負，冇人淘汰，呢個回合再嚟過。</div>';
