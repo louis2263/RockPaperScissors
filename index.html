@@ -340,7 +340,7 @@ input:focus{border-color:var(--blue)}
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.13.5";
+var APP_VERSION = "v2026.12.13.6";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
 /* 版本號碼顯示：首頁標題下嘅徽章 + Debug 欄（每一頁都見到） */
@@ -461,7 +461,8 @@ var S = {
   advancing:false, finishing:false, recording:null,
   localAudio:{choice:null, win:null}, readyLogged:false, readySent:false,
   audioStats:{choice:null,win:null},
-  uploaded:{choice:false,win:false}, uploading:{choice:false,win:false}
+  uploaded:{choice:false,win:false}, uploading:{choice:false,win:false},
+  identicalWarnedFor:null
 };
 function saveSession(){
   try{ sessionStorage.setItem("bao_session", JSON.stringify({code:S.code,myId:S.myId,myName:S.myName})); }catch(e){}
@@ -472,6 +473,7 @@ function clearSession(){
   S.localAudio={choice:null,win:null}; S.readyLogged=false; S.readySent=false;
   S.audioStats={choice:null,win:null};
   S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
+  S.identicalWarnedFor=null;
 }
 function newId(){ return "p"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
 function isHost(){ return S.room && S.room.hostId===S.myId; }
@@ -527,6 +529,7 @@ function enterRoom(code, myId, name){
   S.code=code; S.myId=myId; S.myName=name; saveSession();
   S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
   S.audioStats={choice:null,win:null};
+  S.localAudio={choice:null,win:null}; S.identicalWarnedFor=null;
   S.readySent=false; S.readyLogged=false; S.revealKey=null; S.champPlayedKey=null;
   dbg("進入房間 "+code+"，我係 "+name+"（"+myId+"）");
   subscribe(code);
@@ -856,6 +859,40 @@ function silentWarnText(label){
   return "⚠️ 「"+label+"」近乎冇聲！請檢查瀏覽器咪高峰權限、手機有冇靜音、咪高峰有冇被遮住，靠近啲大聲重錄。";
 }
 function clipLabel(kind){ return kind==="choice"?"包剪揼聲":"勝利宣言"; }
+function clipField(kind){ return kind==="choice"?"audioChoice":"audioWin"; }
+/* 錄音身份指紋：全內容雜湊（唔係抽樣）。
+   兩段錄音都係強制 3 秒 16kHz WAV，長度永遠一樣、開頭 header 一樣、
+   尾段多數係靜音亦一樣——所以長度／開頭／尾段全部唔可以做身份證明，
+   一定要成段內容計晒先分得出邊段打邊段。 */
+function clipFingerprint(dataUrl){
+  if(!dataUrl||typeof dataUrl!=="string") return "冇資料";
+  var h1=0x811c9dc5, h2=5381;
+  for(var i=0;i<dataUrl.length;i++){
+    var c=dataUrl.charCodeAt(i);
+    h1^=c; h1=Math.imul(h1,0x01000193);
+    h2=((h2<<5)+h2)^c;
+  }
+  function hex(n){ return ("0000000"+(n>>>0).toString(16)).slice(-8); }
+  return "長度"+dataUrl.length+"·指紋#"+hex(h1)+hex(h2);
+}
+/* 我兩段錄音如果真係 byte-for-byte 一模一樣，即刻出聲警告，唔准扮正常。
+   本機版係今次 session 最新錄嗰 take，有就用本機版嚟比；冇先用 Firebase 版。 */
+function checkMyClipsIdentical(where,quiet){
+  var me=S.room&&S.room.players&&S.room.players[S.myId];
+  var choiceData=S.localAudio.choice||(me&&me.audioChoice);
+  var winData=S.localAudio.win||(me&&me.audioWin);
+  if(!choiceData||!winData) return false;
+  if(choiceData!==winData){ S.identicalWarnedFor=null; return false; }
+  var fp=clipFingerprint(choiceData);
+  if(S.identicalWarnedFor!==fp){
+    S.identicalWarnedFor=fp;
+    dbg("⚠️⚠️ 兩段錄音一模一樣（"+where+"）：包剪揼聲同勝利宣言係同一份資料（"+fp+
+        "）。請重新錄勝利宣言，錄嗰陣講唔同嘅說話。");
+  }
+  if(!quiet)
+    setMsg("msg2","⚠️ 你兩段錄音一模一樣（"+fp+"），請重新錄勝利宣言，講唔同嘅說話再試聽。","err");
+  return true;
+}
 
 function blobToWavBase64(blob){
   var sourceStats=null;
@@ -972,13 +1009,14 @@ function record(kind){ /* kind: choice | win */
         S.localAudio[kind]=result.dataUrl;
         S.audioStats[kind]=result.renderedStats;
         dbg("原始錄音解碼（"+label+"）："+statsText(result.sourceStats));
-        dbg("上傳版 WAV（"+label+"）："+statsText(result.renderedStats)+"，dataUrl 約 "+
-            Math.round(result.dataUrl.length/1024)+"KB");
+        dbg("上傳版 WAV（"+label+"，kind="+kind+"，將上傳去 players/"+S.myId+"/"+clipField(kind)+
+            "）："+statsText(result.renderedStats)+"，"+clipFingerprint(result.dataUrl));
         if(result.renderedStats.silent){
           dbg(silentWarnText(label)+"（peak "+(result.renderedStats.peak*100).toFixed(1)+
               "%，RMS "+(result.renderedStats.rms*100).toFixed(2)+"%）");
           setMsg("msg2",silentWarnText(label),"err");
         }
+        checkMyClipsIdentical("錄音完成後");
         if(S.room) renderLobby(S.room,playersList(S.room));
         uploadAudio(kind,result.dataUrl);
       }).catch(function(e){
@@ -1024,7 +1062,9 @@ function maybeMarkReady(){
 }
 function uploadAudio(kind,dataUrl){
   if(!S.code) return;
-  var field = kind==="choice"?"audioChoice":"audioWin";
+  var field = clipField(kind);
+  dbg("⬆️ 上傳錄音：「"+clipLabel(kind)+"」（kind="+kind+"）去 players/"+S.myId+"/"+field+
+      "，"+clipFingerprint(dataUrl));
   S.uploading[kind]=true;
   setMsg("msg2","上傳緊錄音去 Firebase，等確認…");
   if(S.room) renderLobby(S.room,playersList(S.room));
@@ -1033,7 +1073,8 @@ function uploadAudio(kind,dataUrl){
   roomRef(S.code).child("players/"+S.myId).update(upd).then(function(){
     cancelWatch();
     S.uploading[kind]=false; S.uploaded[kind]=true;
-    dbg("已上傳「"+clipLabel(kind)+"」（約 "+Math.round(dataUrl.length/1024)+"KB，Firebase 已確認）");
+    dbg("已上傳「"+clipLabel(kind)+"」去 "+field+"（"+clipFingerprint(dataUrl)+"，Firebase 已確認）");
+    checkMyClipsIdentical("上傳確認後");
     if(S.audioStats[kind]&&S.audioStats[kind].silent){
       dbg(silentWarnText(clipLabel(kind))+"（已上傳，但唔好當佢正常，請重錄）");
       setMsg("msg2",silentWarnText(clipLabel(kind))+" 撳「試聽」確認下，冇聲就重錄。","err");
@@ -1092,7 +1133,7 @@ function playViaHtmlAudio(dataUrl,label,opts){
 function playDataUrl(dataUrl,label,opts){
   opts=opts||{};
   dbg("▶ 播放要求："+label+"｜來源："+(opts.source||"未註明")+"｜資料："+
-      (dataUrl?(Math.round(String(dataUrl).length/1024)+"KB，開頭 "+String(dataUrl).slice(0,22)):"冇資料"));
+      clipFingerprint(dataUrl));
   if(!dataUrl){
     dbg("❌ 冇音訊資料可以播（"+label+"）：Firebase 同本機都搵唔到，唔係音量問題，請先錄音／重錄");
     if(opts.msgId) setMsg(opts.msgId,"未有「"+label+"」錄音資料可以播，請先撳錄音掣錄一段。","err");
@@ -1156,21 +1197,29 @@ function playDataUrl(dataUrl,label,opts){
 }
 function preview(kind){
   var label="試聽"+clipLabel(kind);
-  var field=kind==="choice"?"audioChoice":"audioWin";
+  var field=clipField(kind), otherKind=kind==="choice"?"win":"choice";
   var me=S.room&&S.room.players&&S.room.players[S.myId];
   var canonical=me&&me[field];
   var local=S.localAudio[kind];
-  dbg("👆 撳咗試聽掣："+label+"｜Firebase 上傳版："+
-      (canonical?Math.round(canonical.length/1024)+"KB":"冇")+"｜本機版："+
-      (local?Math.round(local.length/1024)+"KB":"冇"));
-  /* 播全房人收到嗰份 Firebase WAV，唔靠本機錄音 blob；
-     Firebase 版未同步到先退用本機版，兩份都冇就出聲講明。 */
-  if(canonical) playDataUrl(canonical,label,
-    {source:"Firebase 上傳版 WAV（大合唱播嗰份）",msgId:"msg2",kind:kind});
+  var otherData=S.localAudio[otherKind]||(me&&me[clipField(otherKind)]);
+  dbg("👆 撳咗試聽掣："+label+"（kind="+kind+"，欄位 "+field+"）｜Firebase 版："+
+      clipFingerprint(canonical)+"｜本機版："+clipFingerprint(local)+
+      "｜另一段（"+clipLabel(otherKind)+"）："+clipFingerprint(otherData));
+  checkMyClipsIdentical("試聽前");
+  /* 只播呢一段自己嘅資料：Firebase 版同本機版一樣就播 Firebase 版
+     （全房人收到嗰份）；本機版唔同即係啱啱重錄、Firebase 未同步到
+     新 take，播本機新 take，唔好播舊 take；兩份都冇就出聲講明。
+     無論如何都唔會攞另一段錄音嚟頂替。 */
+  if(local&&canonical&&local!==canonical){
+    dbg("本機版同 Firebase 版唔同（啱啱重錄未同步），試聽播本機新 take："+clipFingerprint(local));
+    playDataUrl(local,label,
+      {source:"本機新 take（Firebase 未同步，欄位 "+field+"）",msgId:"msg2",kind:kind});
+  }else if(canonical) playDataUrl(canonical,label,
+    {source:"Firebase 上傳版 WAV（欄位 "+field+"，大合唱／冠軍播嗰份）",msgId:"msg2",kind:kind});
   else if(local) playDataUrl(local,label,
-    {source:"本機版 WAV（Firebase 版未同步到）",msgId:"msg2",kind:kind});
+    {source:"本機版 WAV（Firebase 版未同步到，欄位 "+field+"）",msgId:"msg2",kind:kind});
   else{
-    dbg("❌ 試聽失敗（"+label+"）：Firebase 同本機都冇錄音資料，請先錄音／重錄");
+    dbg("❌ 試聽失敗（"+label+"）：Firebase 欄位 "+field+" 同本機都冇錄音資料，請先錄音／重錄");
     setMsg("msg2","未有「"+clipLabel(kind)+"」錄音資料可以試聽，請先撳上面錄音掣錄一段。","err");
   }
 }
@@ -1270,13 +1319,22 @@ function decodeClip(dataUrl){
   /* 永遠用 Promise 交代成功／失敗，唔好同步拋錯俾呼叫者靜默吞咗 */
   try{
     if(!dataUrl||typeof dataUrl!=="string") throw new Error("音訊資料唔係文字（"+typeof dataUrl+"）");
-    var key=dataUrl.length+":"+dataUrl.slice(-32);
-    if(bufferCache[key]) return Promise.resolve(bufferCache[key]);
+    /* 快取 key 一定要用成段 dataUrl 本身，唔可以用長度＋尾段：
+       兩段錄音都係強制 3 秒 16kHz WAV，長度永遠一樣，尾段多數係
+       靜音亦一樣，舊 key 會撞，試聽勝利宣言就會播返包剪揼聲嗰份
+       已解碼音訊（標籤啱、數據錯）。用原字串做 key 先保證
+       唔同錄音永遠唔會攞到對方嘅 buffer。 */
+    var key=dataUrl;
+    if(bufferCache[key]){
+      dbg("解碼快取命中（"+clipFingerprint(dataUrl)+"），播返同一份資料");
+      return Promise.resolve(bufferCache[key]);
+    }
     var b64=dataUrl.split(",")[1]||"";
     if(!b64) throw new Error("音訊資料冇 base64 內容（長度 "+dataUrl.length+"）");
     var bin=atob(b64), bytes=new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
     return getCtx().decodeAudioData(bytes.buffer).then(function(buf){
+      if(Object.keys(bufferCache).length>=24) bufferCache={};
       bufferCache[key]=buf; return buf;
     });
   }catch(e){
@@ -1307,7 +1365,7 @@ function playChorus(onDone){
     buffers.forEach(function(buf,i){
       if(!buf) return;
       var st=measureBuffer(buf);
-      dbg("大合唱聲軌 "+clips[i].name+"："+statsText(st));
+      dbg("大合唱聲軌 "+clips[i].name+"（audioChoice，"+clipFingerprint(clips[i].audio)+"）："+statsText(st));
       if(st.silent) dbg("⚠️ "+clips[i].name+" 嗰段「包剪揼聲」近乎冇聲，大合唱入面會聽唔到佢把聲");
       var src=ctx.createBufferSource(); src.buffer=buf;
       var gain=ctx.createGain(); gain.gain.value=1/Math.sqrt(clips.length);
@@ -1330,6 +1388,8 @@ $("chorusBtn").onclick=function(){ playChorus(); };
 $("playChampBtn").onclick=function(){
   var room=S.room; if(!room||!room.championId) return;
   var champ=room.players[room.championId];
+  dbg("👆 撳咗播放勝利宣言：冠軍 audioWin "+clipFingerprint(champ&&champ.audioWin)+
+      "｜冠軍 audioChoice "+clipFingerprint(champ&&champ.audioChoice));
   playDataUrl(champ&&champ.audioWin,"冠軍勝利宣言",{source:"Firebase 上傳版 WAV（冠軍 audioWin）"});
 };
 
@@ -1411,6 +1471,7 @@ function renderLobby(room,all){
   if(me.audioWin) S.uploaded.win=true;
   var hasChoice=!!(S.localAudio.choice||me.audioChoice);
   var hasWin=!!(S.localAudio.win||me.audioWin);
+  var identicalClips=checkMyClipsIdentical("等候室顯示",true);
   /* 試聽掣永遠唔 disable：撳親都要有 debug 反應，
      冇錄音就出聲講明，唔好撳落去乜都冇發生。 */
   $("playChoiceBtn").disabled=false;
@@ -1418,6 +1479,8 @@ function renderLobby(room,all){
   function recState(kind,has){
     var st=S.audioStats[kind];
     if(S.uploading[kind]) return "⏳ 上傳緊去 Firebase，等確認…";
+    if(kind==="win"&&identicalClips)
+      return "⚠️ 呢段同第一段錄音一模一樣！請重新錄勝利宣言，講唔同嘅說話";
     if(has&&st&&st.silent)
       return "⚠️ 已錄好"+(S.uploaded[kind]?"兼上傳咗":"")+"，但近乎冇聲（peak "+
         (st.peak*100).toFixed(1)+"%）——檢查咪高峰權限，靠近啲大聲重錄";
@@ -1426,6 +1489,7 @@ function renderLobby(room,all){
     return "未錄";
   }
   function recStateClass(kind){
+    if(kind==="win"&&identicalClips&&!S.uploading[kind]) return "rec-state warn";
     var st=S.audioStats[kind];
     if(st&&st.silent&&!S.uploading[kind]) return "rec-state warn";
     return "rec-state"+(S.uploaded[kind]&&!S.uploading[kind]?" done":"");
@@ -1567,7 +1631,9 @@ function renderChampion(room,all){
   var key=S.code+"_champ_"+room.championId;
   if(S.champPlayedKey!==key){
     S.champPlayedKey=key;
-    dbg("👑 冠軍："+(champ?champ.name:"?")+"，播放勝利宣言");
+    dbg("👑 冠軍："+(champ?champ.name:"?")+"，播放勝利宣言（audioWin "+
+        clipFingerprint(champ&&champ.audioWin)+"，audioChoice "+
+        clipFingerprint(champ&&champ.audioChoice)+"）");
     playDataUrl(champ&&champ.audioWin,"冠軍勝利宣言",{source:"Firebase 上傳版 WAV（冠軍 audioWin）"});
   }
   var fr=room.finishReady||{};
