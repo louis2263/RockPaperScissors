@@ -135,6 +135,7 @@ input:focus{border-color:var(--blue)}
 .champ .name{font-size:clamp(28px,9vw,38px);font-weight:900;word-break:break-all;margin:4px 0;line-height:1.2}
 .host-tools{margin-top:12px;border-top:2px dashed #c9b896;padding-top:10px}
 .host-tools .btn{margin-top:6px}
+.leave-home{margin-top:12px}
 /* debug window: fixed bottom, body reserves space so it never covers content */
 #debug{
   position:fixed;left:0;right:0;bottom:0;z-index:50;background:#171310;color:#d8f3c5;
@@ -217,6 +218,7 @@ input:focus{border-color:var(--blue)}
       <p class="sub" id="lobbyCount"></p>
       <div class="logbox" id="lobbyLog"></div>
       <div class="players" id="playerChips"></div>
+      <button class="btn ghost small leave-home">🏠 離開房間／重設返首頁</button>
     </div>
 
     <div class="card">
@@ -244,7 +246,7 @@ input:focus{border-color:var(--blue)}
       <p class="hint" id="modeHint"></p>
       <button class="btn" id="startBtn">▶ 開始遊戲</button>
       <div class="waiting" id="startHint"></div>
-      <button class="btn ghost small" id="leaveBtn">離開房間</button>
+      <button class="btn ghost small leave-home">🏠 離開房間／重設返首頁</button>
       <div class="host-tools" id="hostTools2" style="display:none">
         <p class="hint">房主工具（有人斷線卡住先用）：</p>
         <button class="btn ghost small" id="forceClearBtn2">⚠️ 強制清除成間房</button>
@@ -269,6 +271,7 @@ input:focus{border-color:var(--blue)}
         <button class="choice" data-move="rock"><img src="rock.jpg" alt="揼" onerror="imgFallback(this)">揼</button>
       </div>
       <div class="waiting" id="wait3"></div>
+      <button class="btn ghost small leave-home">🏠 離開房間／重設返首頁</button>
     </div>
   </section>
 
@@ -287,6 +290,7 @@ input:focus{border-color:var(--blue)}
         <p class="hint">房主工具（有人斷線卡住先用）：</p>
         <button class="btn ghost small" id="forceNextBtn">⚠️ 唔等啦，強制去下一輪</button>
       </div>
+      <button class="btn ghost small leave-home">🏠 離開房間／重設返首頁</button>
     </div>
   </section>
 
@@ -306,6 +310,7 @@ input:focus{border-color:var(--blue)}
         <p class="hint">房主工具（有人斷線卡住先用）：</p>
         <button class="btn ghost small" id="forceClearBtn5">⚠️ 強制清除成間房</button>
       </div>
+      <button class="btn ghost small leave-home">🏠 離開房間／重設返首頁</button>
     </div>
   </section>
 
@@ -408,13 +413,30 @@ function loadScript(src){
     document.head.appendChild(sc);
   });
 }
+function isPermissionErr(e){
+  var m=((e&&e.code)||"")+" "+((e&&e.message)||e||"");
+  return /permission|PERMISSION_DENIED/i.test(m);
+}
 function fbErr(e, where){
   var m = (e && e.message) || String(e);
-  dbg("❌ "+where+" 失敗："+m);
-  if(/permission|PERMISSION_DENIED/i.test(m))
-    return "Firebase 唔畀寫入（permission denied）。請去 Firebase Console → Realtime Database → Rules，檢查係咪容許讀寫。";
+  var code = (e && e.code) ? " ["+e.code+"]" : "";
+  dbg("❌ "+where+" 失敗："+m+code);
+  if(isPermissionErr(e)){
+    dbg("❌❌ PERMISSION_DENIED：Firebase 規則唔容許呢個操作，唔係房間唔存在！"+
+        "請去 Firebase Console → Build → Realtime Database → Rules，確認有開放 rooms/$code 讀寫，改完要撳 Publish。");
+    return "Firebase 規則唔容許（PERMISSION_DENIED），唔係房號錯。請去 Firebase Console → Realtime Database → Rules，"+
+           "確認 rooms/$code 容許讀寫（.read 同 .write 都要 true），改完撳 Publish 再試。";
+  }
   if(/network|offline|unavailable/i.test(m)) return "網絡好似斷咗，請檢查連線再試。";
   return "出咗問題："+m;
+}
+/* 寫入太耐未收到 Firebase 確認就出聲，唔好扮成功 */
+function watchdog(label,msgId,ms){
+  var t=setTimeout(function(){
+    dbg("⚠️ "+label+"：等咗 "+Math.round((ms||12000)/1000)+" 秒都未收到 Firebase 確認，可能係網絡慢或者規則唔容許，繼續等緊…");
+    if(msgId) setMsg(msgId,label+"緊…未收到 Firebase 確認，請檢查網絡；如果一直唔得，檢查 Realtime Database 規則有冇開放 rooms/$code。","err");
+  },ms||12000);
+  return function(){ clearTimeout(t); };
 }
 function roomRef(code){ return db.ref("rooms/"+code); }
 
@@ -423,7 +445,8 @@ var S = {
   code:null, myId:null, myName:null, room:null,
   page:1, revealKey:null, champPlayedKey:null,
   advancing:false, finishing:false, recording:null,
-  localAudio:{choice:null, win:null}, uploadedAudio:{choice:false, win:false}, readyLogged:false
+  localAudio:{choice:null, win:null}, readyLogged:false, readySent:false,
+  uploaded:{choice:false,win:false}, uploading:{choice:false,win:false}
 };
 function saveSession(){
   try{ sessionStorage.setItem("bao_session", JSON.stringify({code:S.code,myId:S.myId,myName:S.myName})); }catch(e){}
@@ -431,7 +454,8 @@ function saveSession(){
 function clearSession(){
   try{ sessionStorage.removeItem("bao_session"); }catch(e){}
   S.code=null; S.myId=null; S.room=null; S.revealKey=null; S.champPlayedKey=null;
-  S.localAudio={choice:null,win:null}; S.uploadedAudio={choice:false,win:false}; S.readyLogged=false;
+  S.localAudio={choice:null,win:null}; S.readyLogged=false; S.readySent=false;
+  S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
 }
 function newId(){ return "p"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
 function isHost(){ return S.room && S.room.hostId===S.myId; }
@@ -478,13 +502,15 @@ function subscribe(code){
     }
     S.room = room;
     render(room);
-  }, function(e){ dbg("❌ 監聽房間失敗："+e.message); setMsg("msg1",fbErr(e,"連接房間"),"err"); });
+  }, function(e){ setMsg("msg1",fbErr(e,"連接房間"),"err"); });
   var meRef = roomRef(code).child("players/"+S.myId);
   meRef.child("online").onDisconnect().set(false);
   meRef.child("online").set(true).catch(function(e){ dbg("設定 online 失敗："+e.message); });
 }
 function enterRoom(code, myId, name){
   S.code=code; S.myId=myId; S.myName=name; saveSession();
+  S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
+  S.readySent=false; S.readyLogged=false; S.revealKey=null; S.champPlayedKey=null;
   dbg("進入房間 "+code+"，我係 "+name+"（"+myId+"）");
   subscribe(code);
 }
@@ -504,7 +530,8 @@ function cleanupLocal(message){
 $("createBtn").onclick = function(){
   if(!db){ setMsg("msg1","Firebase 未連接到，請重新整理頁面再試。","err"); return; }
   var name = validName(); if(!name) return;
-  var btn=this; btn.disabled=true; setMsg("msg1","開緊房間…");
+  var btn=this; btn.disabled=true; setMsg("msg1","開緊房間…等 Firebase 確認");
+  var cancelWatch=watchdog("開房","msg1");
   var myId = newId(), tries=0;
   (function attempt(){
     tries++;
@@ -521,13 +548,14 @@ $("createBtn").onclick = function(){
     room.logs["l"+now]={text:name+" 進入房間",kind:"join",at:now};
     roomRef(code).transaction(function(cur){ return cur===null?room:undefined; })
     .then(function(res){
+      cancelWatch();
       if(res.committed){
         btn.disabled=false; setMsg("msg1","");
         dbg("開房成功，房號 "+code);
         enterRoom(code,myId,name);
       }else if(tries<20){ dbg("房號 "+code+" 已有人用，換過第二個"); attempt(); }
       else{ btn.disabled=false; setMsg("msg1","開唔到房，請再試一次。","err"); }
-    }).catch(function(e){ btn.disabled=false; setMsg("msg1",fbErr(e,"開房"),"err"); });
+    }).catch(function(e){ cancelWatch(); btn.disabled=false; setMsg("msg1",fbErr(e,"開房（未入到等候室，房間未建立）"),"err"); });
   })();
 };
 $("joinBtn").onclick = function(){
@@ -535,40 +563,84 @@ $("joinBtn").onclick = function(){
   var name = validName(); if(!name) return;
   var code = $("codeInput").value.trim();
   if(!/^\d{4}$/.test(code)){ setMsg("msg1","請輸入四位數字房間號碼。","err"); $("codeInput").focus(); return; }
-  var btn=this; btn.disabled=true; setMsg("msg1","入緊房間 "+code+" …");
-  var myId=newId(), now=Date.now(), failReason=null;
-  roomRef(code).transaction(function(room){
-    if(room===null){ failReason="搵唔到房間 "+code+"，請檢查號碼啱唔啱。"; return; }
-    if(room.status!=="lobby"){ failReason="呢間房已經開始咗遊戲，入唔到啦。"; return; }
-    var ps=room.players||{}, ids=Object.keys(ps);
-    if(ids.length>=8){ failReason="呢間房已經滿咗（上限 8 人）。"; return; }
-    for(var i=0;i<ids.length;i++){
-      if(String(ps[ids[i]].name||"").trim().toLowerCase()===name.toLowerCase()){
-        failReason="房入面已經有人叫「"+name+"」，請改個名再入。"; return;
-      }
-    }
-    room.players=ps;
-    room.players[myId]={name:name,joinedAt:now,online:true,ready:false,audioChoice:null,audioWin:null};
-    room.logs=room.logs||{};
-    room.logs["l"+now+"_"+myId]={text:name+" 進入房間",kind:"join",at:now};
-    return room;
-  }).then(function(res){
+  var btn=this; btn.disabled=true; setMsg("msg1","查緊房間 "+code+" …");
+  var myId=newId(), now=Date.now();
+  function joinFail(reason){
     btn.disabled=false;
-    if(res.committed){ setMsg("msg1",""); dbg("成功加入房間 "+code); enterRoom(code,myId,name); }
-    else{ dbg("入房被拒："+failReason); setMsg("msg1",failReason||"入唔到房，請再試。","err"); }
-  }).catch(function(e){ btn.disabled=false; setMsg("msg1",fbErr(e,"入房"),"err"); });
+    dbg("入房被拒："+reason);
+    setMsg("msg1",reason,"err");
+  }
+  function checkRoom(room){
+    if(!room) return "搵唔到房間 "+code+"（Firebase 入面真係冇呢間房），請檢查號碼啱唔啱，或者房主未開房／已經離開。";
+    if(room.status!=="lobby") return "呢間房已經開始咗遊戲，入唔到啦。";
+    var ps=room.players||{}, ids=Object.keys(ps);
+    if(ids.length>=8) return "呢間房已經滿咗（上限 8 人）。";
+    for(var i=0;i<ids.length;i++){
+      if(String(ps[ids[i]].name||"").trim().toLowerCase()===name.toLowerCase())
+        return "房入面已經有人叫「"+name+"」，請改個名再入。";
+    }
+    return null;
+  }
+  /* 關鍵修復：唔可以直接用 transaction 查房。
+     Firebase 第一次行 transaction 嗰陣，本機未有呢間房嘅資料，
+     會傳入 null；如果嗰陣就中止，會誤報「搵唔到房間」，根本未問過伺服器。
+     所以先用 once() 向伺服器讀一次：讀到先至知房間真係存唔存在，
+     讀唔到權限會喺 catch 度出 PERMISSION_DENIED，唔會扮搵唔到房。 */
+  var cancelWatch=watchdog("入房","msg1");
+  roomRef(code).once("value").then(function(snap){
+    var problem=checkRoom(snap.val());
+    if(problem){ cancelWatch(); joinFail(problem); return null; }
+    dbg("房間 "+code+" 存在，加入緊…");
+    setMsg("msg1","房間 "+code+" 存在，加入緊…");
+    var failReason=null;
+    return roomRef(code).transaction(function(room){
+      failReason=null;
+      if(room===null){ failReason="房間 "+code+" 啱啱被清除咗，請叫房主重新開房。"; return; }
+      var p2=checkRoom(room);
+      if(p2){ failReason=p2; return; }
+      room.players=room.players||{};
+      room.players[myId]={name:name,joinedAt:now,online:true,ready:false,audioChoice:null,audioWin:null};
+      room.logs=room.logs||{};
+      room.logs["l"+now+"_"+myId]={text:name+" 進入房間",kind:"join",at:now};
+      return room;
+    }).then(function(res){
+      cancelWatch();
+      if(res.committed){
+        btn.disabled=false; setMsg("msg1","");
+        dbg("成功加入房間 "+code+"（Firebase 已確認）");
+        enterRoom(code,myId,name);
+      }else joinFail(failReason||"入唔到房，請再試一次。");
+    });
+  }).catch(function(e){
+    cancelWatch(); btn.disabled=false;
+    setMsg("msg1",fbErr(e,"入房"),"err");
+  });
 };
-$("leaveBtn").onclick = function(){
-  if(!S.code) return;
-  var code=S.code;
-  dbg("我離開房間 "+code+(isHost()?"（房主離開，成間房清除）":""));
+function leaveRoom(btn){
+  if(!S.code){ clearSession(); showPage(1); return; }
+  if(btn && !btn.dataset.armed){
+    btn.dataset.armed="1";
+    btn.dataset.orig=btn.textContent;
+    btn.textContent=isHost()?"⚠️ 再撳一次確認：離開並清除成間房，返首頁":"⚠️ 再撳一次確認離開房間，返首頁";
+    dbg("撳咗離開／重設，再撳一次先真係離開");
+    setTimeout(function(){
+      if(btn.dataset.armed){ delete btn.dataset.armed; btn.textContent=btn.dataset.orig; }
+    },4000);
+    return;
+  }
+  var code=S.code, host=isHost();
+  dbg("我離開房間 "+code+"，重設返首頁"+(host?"（房主離開，成間房清除）":"（只移除我自己）"));
   cancelPresence();
   roomRef(code).off();
-  var p = isHost() ? roomRef(code).remove()
-                   : roomRef(code).child("players/"+S.myId).remove();
-  p.catch(function(e){ dbg("離開房間寫入失敗："+e.message); });
-  clearSession(); showPage(1); setMsg("msg1","你已離開房間。","ok");
-};
+  var p = host ? roomRef(code).remove()
+               : roomRef(code).child("players/"+S.myId).remove();
+  p.then(function(){ dbg("Firebase 已確認離開／清除房間 "+code); })
+   .catch(function(e){ dbg("離開房間寫入失敗（本機照樣返首頁）："+e.message); });
+  clearSession(); showPage(1); setMsg("msg1","你已離開房間，返咗首頁。可以重新開房或者入房。","ok");
+}
+document.querySelectorAll(".leave-home").forEach(function(b){
+  b.onclick=function(){ leaveRoom(b); };
+});
 function forceClear(){
   if(!S.code||!isHost()) return;
   var code=S.code;
@@ -660,35 +732,48 @@ function record(kind){ /* kind: choice | win */
     setMsg("msg2","攞唔到咪高峰權限。請喺瀏覽器設定容許呢個網站用咪高峰，再撳錄音。","err");
   });
 }
+function maybeMarkReady(){
+  if(!S.code||S.readySent) return;
+  var me=S.room&&S.room.players&&S.room.players[S.myId];
+  var both=(S.uploaded.choice&&S.uploaded.win)||(me&&me.audioChoice&&me.audioWin);
+  if(!both) return;
+  if(me&&me.ready){ S.readySent=true; S.readyLogged=true; return; }
+  S.readySent=true;
+  roomRef(S.code).child("players/"+S.myId+"/ready").set(true).then(function(){
+    dbg("兩段錄音齊晒兼上傳確認，我已準備");
+    if(!S.readyLogged){
+      S.readyLogged=true;
+      var now=Date.now();
+      roomRef(S.code).child("logs/l"+now+"_"+S.myId)
+        .set({text:S.myName+" 已準備",kind:"ready",at:now})
+        .catch(function(e){ dbg("寫入已準備訊息失敗："+e.message); });
+    }
+  }).catch(function(e){
+    S.readySent=false;
+    setMsg("msg2",fbErr(e,"標記已準備"),"err");
+  });
+}
 function uploadAudio(kind,dataUrl){
   if(!S.code) return;
   var field = kind==="choice"?"audioChoice":"audioWin";
+  S.uploading[kind]=true;
+  setMsg("msg2","上傳緊錄音去 Firebase，等確認…");
+  if(S.room) renderLobby(S.room,playersList(S.room));
+  var cancelWatch=watchdog("上傳錄音","msg2",20000);
   var upd={}; upd[field]=dataUrl;
   roomRef(S.code).child("players/"+S.myId).update(upd).then(function(){
-    /* 記低邊段已經成功上傳，唔好靠 S.room 快照判斷：
-       快手錄晒兩段時，第一段可能未同步返嚟，快照會誤判未齊，
-       令玩家永遠變唔到「已準備」。 */
-    S.uploadedAudio[kind]=true;
-    dbg("已上傳"+(kind==="choice"?"「包剪揼」聲":"勝利宣言")+"（約 "+Math.round(dataUrl.length/1024)+"KB）");
-    setMsg("msg2","錄好兼上傳咗，撳「試聽」聽下，唔滿意可以重錄。","ok");
-    var me = S.room&&S.room.players&&S.room.players[S.myId];
-    var bothUploaded = S.uploadedAudio.choice && S.uploadedAudio.win;
-    var bothInRoom = !!((kind==="choice"?dataUrl:(me&&me.audioChoice)) &&
-                        (kind==="win"?dataUrl:(me&&me.audioWin)));
-    if((bothUploaded||bothInRoom) && !S.readyLogged && !(me&&me.ready)){
-      S.readyLogged=true;
-      roomRef(S.code).child("players/"+S.myId).update({ready:true}).then(function(){
-        var now=Date.now();
-        roomRef(S.code).child("logs/l"+now+"_"+S.myId)
-          .set({text:S.myName+" 已準備",kind:"ready",at:now})
-          .catch(function(e){ dbg("寫入已準備訊息失敗："+e.message); });
-        dbg("兩段錄音齊晒，我已準備");
-      }).catch(function(e){
-        S.readyLogged=false;
-        dbg("❌ 設定已準備失敗："+e.message);
-      });
-    }
-  }).catch(function(e){ setMsg("msg2",fbErr(e,"上傳錄音"),"err"); });
+    cancelWatch();
+    S.uploading[kind]=false; S.uploaded[kind]=true;
+    dbg("已上傳"+(kind==="choice"?"「包剪揼」聲":"勝利宣言")+"（約 "+Math.round(dataUrl.length/1024)+"KB，Firebase 已確認）");
+    setMsg("msg2","錄好兼上傳確認咗，撳「試聽」聽下，唔滿意可以重錄。","ok");
+    if(S.room) renderLobby(S.room,playersList(S.room));
+    maybeMarkReady();
+  }).catch(function(e){
+    cancelWatch();
+    S.uploading[kind]=false;
+    setMsg("msg2",fbErr(e,"上傳錄音")+" 呢段錄音未上傳成功，請再錄一次。","err");
+    if(S.room) renderLobby(S.room,playersList(S.room));
+  });
 }
 function playDataUrl(dataUrl,label){
   if(!dataUrl){ dbg("冇音訊可以播（"+label+"）"); return; }
@@ -805,24 +890,22 @@ function decodeClip(dataUrl){
     bufferCache[key]=buf; return buf;
   });
 }
-function playChorus(){
-  /* 回傳 Promise：大合唱播完先 resolve，冇聲／解碼失敗就即刻 resolve，
-     等揭曉唔會因為音訊問題卡住。 */
-  var room=S.room; if(!room) return Promise.resolve();
+function playChorus(onDone){
+  var room=S.room;
+  if(!room){ if(onDone) onDone(); return; }
   var ids=aliveIds(room);
   var clips=ids.map(function(id){
     var p=room.players[id];
     return {id:id,name:p.name,audio:p.audioChoice};
   }).filter(function(c){return c.audio;});
-  if(!clips.length){ dbg("冇存活玩家嘅音訊可以播"); return Promise.resolve(); }
+  if(!clips.length){ dbg("冇存活玩家嘅音訊可以播"); if(onDone) setTimeout(onDone,300); return; }
   var ctx=getCtx();
-  return Promise.all(clips.map(function(c){
+  Promise.all(clips.map(function(c){
     return decodeClip(c.audio).catch(function(e){ dbg("❌ 解碼 "+c.name+" 把聲失敗："+e.message); return null; });
   })).then(function(buffers){
-    var startAt=ctx.currentTime+0.06, played=0, maxDur=0;
+    var startAt=ctx.currentTime+0.06, played=0;
     buffers.forEach(function(buf){
       if(!buf) return;
-      if(buf.duration>maxDur) maxDur=buf.duration;
       var src=ctx.createBufferSource(); src.buffer=buf;
       var gain=ctx.createGain(); gain.gain.value=1/Math.sqrt(clips.length);
       src.connect(gain); gain.connect(ctx.destination);
@@ -830,12 +913,17 @@ function playChorus(){
     });
     dbg("🎵 大合唱："+played+" 把聲同時播放（"+clips.map(function(c){return c.name;}).join("、")+"）");
     if(ctx.state!=="running") dbg("⚠️ 音訊被瀏覽器暫停，請撳「再播一次大合唱」");
-    if(!played) return;
-    var waitMs=Math.max(0,(startAt+maxDur-ctx.currentTime)*1000);
-    return new Promise(function(resolve){ setTimeout(resolve,waitMs); });
+    if(onDone){
+      var dur=buffers.reduce(function(m,b){return b?Math.max(m,b.duration):m;},0)||3;
+      dbg("大合唱約 "+dur.toFixed(1)+" 秒，播完先揭曉");
+      setTimeout(onDone, dur*1000+150);
+    }
+  }).catch(function(e){
+    dbg("❌ 大合唱播放失敗："+e.message);
+    if(onDone) setTimeout(onDone,300);
   });
 }
-$("chorusBtn").onclick=playChorus;
+$("chorusBtn").onclick=function(){ playChorus(); };
 $("playChampBtn").onclick=function(){
   var room=S.room; if(!room||!room.championId) return;
   var champ=room.players[room.championId];
@@ -916,15 +1004,24 @@ function renderLobby(room,all){
       (p.ready?" ✅":" 🎙️")+"</span>";
   }).join("");
   var me=room.players[S.myId]||{};
+  if(me.audioChoice) S.uploaded.choice=true;
+  if(me.audioWin) S.uploaded.win=true;
   var hasChoice=!!(S.localAudio.choice||me.audioChoice);
   var hasWin=!!(S.localAudio.win||me.audioWin);
   $("playChoiceBtn").disabled=!hasChoice;
   $("playWinBtn").disabled=!hasWin;
-  $("stateChoice").textContent=hasChoice?"✅ 已錄好（唔滿意就撳上面重錄）":"未錄";
-  $("stateChoice").className="rec-state"+(hasChoice?" done":"");
-  $("stateWin").textContent=hasWin?"✅ 已錄好（唔滿意就撳上面重錄）":"未錄";
-  $("stateWin").className="rec-state"+(hasWin?" done":"");
-  if(me.ready) S.readyLogged=true;
+  function recState(kind,has){
+    if(S.uploading[kind]) return "⏳ 上傳緊去 Firebase，等確認…";
+    if(S.uploaded[kind]) return "✅ 已錄好兼上傳咗（唔滿意就撳上面重錄）";
+    if(has) return "已錄好，但未上傳成功，請重錄";
+    return "未錄";
+  }
+  $("stateChoice").textContent=recState("choice",hasChoice);
+  $("stateChoice").className="rec-state"+(S.uploaded.choice&&!S.uploading.choice?" done":"");
+  $("stateWin").textContent=recState("win",hasWin);
+  $("stateWin").className="rec-state"+(S.uploaded.win&&!S.uploading.win?" done":"");
+  if(me.ready){ S.readyLogged=true; S.readySent=true; }
+  else maybeMarkReady();
   /* 模式選擇 */
   var grid=$("modeGrid");
   grid.innerHTML=Object.keys(MODES).map(function(m){
@@ -1011,10 +1108,10 @@ function renderReveal(room,all,alive){
         '<span class="badge'+(out?" outb":"")+'">'+(res.draw?"打和":out?"被淘汰":"進入下一輪")+"</span></div>";
     }).join("");
     $("resultCard").style.visibility="hidden";
-    /* 跟返原本規格：先播晒存活玩家大合唱，播完自己張卡先出現，
-       其餘玩家再逐個隔 0.8 秒出現。 */
-    dbg("先播大合唱，播完先揭曉");
-    playChorus().then(function(){
+    /* A 版次序：先播晒存活玩家大合唱，播完先揭自己，
+       其餘玩家再逐個隔 0.8 秒出現 */
+    dbg("🎵 先播晒大合唱，播完先揭曉（自己先，其餘每隔 0.8 秒）");
+    playChorus(function(){
       if(S.revealKey!==key) return;
       order.forEach(function(id,i){
         setTimeout(function(){
@@ -1084,7 +1181,10 @@ function restoreSession(){
         dbg("之前間房已經唔存在，清除本機記錄");
         clearSession();
       }
-    }).catch(function(e){ dbg("恢復房間失敗："+e.message); clearSession(); });
+    }).catch(function(e){
+      setMsg("msg1",fbErr(e,"恢復之前間房")+" 你而家喺首頁，可以重新開房或者入房。","err");
+      clearSession(); showPage(1);
+    });
   }
 }
 (function init(){
