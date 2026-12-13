@@ -361,7 +361,7 @@ input:focus{border-color:var(--blue)}
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.13.8";
+var APP_VERSION = "v2026.12.13.9";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
 /* 版本號碼顯示：首頁標題下嘅徽章 + Debug 欄（每一頁都見到） */
@@ -484,7 +484,11 @@ var S = {
   localAudio:{choice:null, win:null}, readyLogged:false, readySent:false,
   audioStats:{choice:null,win:null},
   uploaded:{choice:false,win:false}, uploading:{choice:false,win:false},
-  identicalWarnedFor:null
+  identicalWarnedFor:null,
+  /* 本機錄音庫：每位玩家兩段錄音嘅本機副本。Firebase snapshot
+     就算一時冇帶某段錄音（同步未齊／欄位暫時係空），都唔可以
+     將已經收到嘅錄音洗走——大合唱少一把聲好可能就係咁嚟。 */
+  clipStore:{}, clipRestoreLogged:{}, warmedClips:{}, warmChain:null
 };
 function saveSession(){
   try{ sessionStorage.setItem("bao_session", JSON.stringify({code:S.code,myId:S.myId,myName:S.myName})); }catch(e){}
@@ -511,6 +515,7 @@ function clearSession(){
   S.audioStats={choice:null,win:null};
   S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
   S.identicalWarnedFor=null;
+  S.clipStore={}; S.clipRestoreLogged={}; S.warmedClips={}; S.warmChain=null;
 }
 function newId(){ return "p"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
 function isHost(){ return S.room && S.room.hostId===S.myId; }
@@ -554,6 +559,40 @@ function validName(){
   if(n.length>12) n=n.slice(0,12);
   return n;
 }
+/* 將 snapshot 入面嘅錄音合併入本機錄音庫，兼用錄音庫補返
+   snapshot 暫時缺少嘅錄音。原則：新錄音（重錄）可以取代舊錄音，
+   但「冇資料」永遠唔可以取代「有資料」。大合唱播放期間收到嘅
+   房間更新亦行呢條路，唔會將聲軌資料換成殘缺版本。 */
+function mergeRoomAudio(room){
+  if(!room||!room.players) return room;
+  Object.keys(room.players).forEach(function(id){
+    var pl=room.players[id]||{}; room.players[id]=pl;
+    var store=S.clipStore[id]||(S.clipStore[id]={});
+    [["audioChoice","choice"],["audioWin","win"]].forEach(function(pair){
+      var field=pair[0], kind=pair[1], incoming=pl[field];
+      if(typeof incoming==="string"&&incoming.length>100){
+        if(!store[kind]||store[kind].data!==incoming){
+          store[kind]={data:incoming,fp:clipFingerprint(incoming)};
+          dbg("🎙️ 本機錄音庫更新："+(pl.name||id)+"「"+clipLabel(kind)+"」"+store[kind].fp);
+        }
+      }else if(store[kind]){
+        pl[field]=store[kind].data;
+        var warnKey=id+"_"+kind+"_"+store[kind].fp;
+        if(!S.clipRestoreLogged[warnKey]){
+          S.clipRestoreLogged[warnKey]=true;
+          dbg("⚠️ 房間 snapshot 暫時冇 "+(pl.name||id)+"「"+clipLabel(kind)+
+              "」，已用本機錄音庫補返（"+store[kind].fp+"），唔會少咗呢把聲");
+        }
+      }
+    });
+  });
+  return room;
+}
+function rememberOwnClip(kind,dataUrl){
+  if(!S.myId||!dataUrl) return;
+  var store=S.clipStore[S.myId]||(S.clipStore[S.myId]={});
+  store[kind]={data:dataUrl,fp:clipFingerprint(dataUrl)};
+}
 function subscribe(code){
   roomRef(code).off();
   roomRef(code).on("value", function(snap){
@@ -565,8 +604,8 @@ function subscribe(code){
       }
       return;
     }
-    S.room = room;
-    render(room);
+    S.room = mergeRoomAudio(room);
+    render(S.room);
   }, function(e){ setMsg("msg1",fbErr(e,"連接房間"),"err"); });
   var meRef = roomRef(code).child("players/"+S.myId);
   meRef.child("online").onDisconnect().set(false);
@@ -577,6 +616,7 @@ function enterRoom(code, myId, name){
   S.uploaded={choice:false,win:false}; S.uploading={choice:false,win:false};
   S.audioStats={choice:null,win:null};
   S.localAudio={choice:null,win:null}; S.identicalWarnedFor=null;
+  S.clipStore={}; S.clipRestoreLogged={}; S.warmedClips={}; S.warmChain=null;
   S.readySent=false; S.readyLogged=false; resetRevealState(); S.champPlayedKey=null;
   dbg("進入房間 "+code+"，我係 "+name+"（"+myId+"）");
   subscribe(code);
@@ -875,10 +915,14 @@ function getCtx(){
   return audioCtx;
 }
 document.addEventListener("pointerdown",function(){
+  try{ getCtx(); }catch(e){}
   if(audioCtx&&audioCtx.state==="suspended"){
     var p=audioCtx.resume();
     if(p&&p.catch) p.catch(function(e){ dbg("⚠️ 撳掣時 AudioContext resume 被拒："+errText(e)); });
   }
+  /* 有用戶手勢先建立／喚醒音訊引擎，順便預載解碼全房錄音，
+     等第四頁大合唱唔使臨急解碼幾段大 WAV。 */
+  if(S.room) warmClipCache(S.room,"撳掣預載");
 },true);
 
 /* 量度一段解碼後音訊有幾大聲，分辨「錄到靜音」定「播唔出」 */
@@ -1054,6 +1098,7 @@ function record(kind){ /* kind: choice | win */
       }
       blobToWavBase64(blob).then(function(result){
         S.localAudio[kind]=result.dataUrl;
+        rememberOwnClip(kind,result.dataUrl);
         S.audioStats[kind]=result.renderedStats;
         dbg("原始錄音解碼（"+label+"）："+statsText(result.sourceStats));
         dbg("上傳版 WAV（"+label+"，kind="+kind+"，將上傳去 players/"+S.myId+"/"+clipField(kind)+
@@ -1120,6 +1165,7 @@ function uploadAudio(kind,dataUrl){
   roomRef(S.code).child("players/"+S.myId).update(upd).then(function(){
     cancelWatch();
     S.uploading[kind]=false; S.uploaded[kind]=true;
+    rememberOwnClip(kind,dataUrl);
     dbg("已上傳「"+clipLabel(kind)+"」去 "+field+"（"+clipFingerprint(dataUrl)+"，Firebase 已確認）");
     checkMyClipsIdentical("上傳確認後");
     if(S.audioStats[kind]&&S.audioStats[kind].silent){
@@ -1361,7 +1407,7 @@ function hostFinishIfReady(force){
 }
 
 /* ============ 大合唱（全部存活玩家把聲同時播） ============ */
-var bufferCache={};
+var bufferCache={}, bufferCacheOrder=[], decodePending={};
 function decodeClip(dataUrl){
   /* 永遠用 Promise 交代成功／失敗，唔好同步拋錯俾呼叫者靜默吞咗 */
   try{
@@ -1376,23 +1422,68 @@ function decodeClip(dataUrl){
       dbg("解碼快取命中（"+clipFingerprint(dataUrl)+"），播返同一份資料");
       return Promise.resolve(bufferCache[key]);
     }
+    /* 同一段錄音同時被預載同大合唱要求解碼時，共用同一個
+       in-flight Promise，唔好重複解碼幾次拖慢手機。 */
+    if(decodePending[key]) return decodePending[key];
     var b64=dataUrl.split(",")[1]||"";
     if(!b64) throw new Error("音訊資料冇 base64 內容（長度 "+dataUrl.length+"）");
     var bin=atob(b64), bytes=new Uint8Array(bin.length);
     for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
-    return getCtx().decodeAudioData(bytes.buffer).then(function(buf){
-      if(Object.keys(bufferCache).length>=24) bufferCache={};
-      bufferCache[key]=buf; return buf;
-    });
+    var pr=getCtx().decodeAudioData(bytes.buffer).then(function(buf){
+      delete decodePending[key];
+      bufferCache[key]=buf; bufferCacheOrder.push(key);
+      /* 逐個淘汰最舊嘅，唔好一次過清晒成個快取——清晒會令
+         大合唱要喺第四頁重新解碼全部錄音，慢嗰段就可能趕唔切。 */
+      while(bufferCacheOrder.length>32){
+        var old=bufferCacheOrder.shift();
+        if(old!==key) delete bufferCache[old];
+      }
+      return buf;
+    },function(e){ delete decodePending[key]; throw e; });
+    decodePending[key]=pr;
+    return pr;
   }catch(e){
     return Promise.reject(e);
   }
+}
+/* 預載解碼：等候室錄音上傳齊、出拳頁等緊嗰陣，就逐段解碼好
+   全房人兩段錄音入快取。逐段排隊解碼，唔好一次過壓爆手機；
+   每段只預載一次（用指紋認），失敗就容許之後再試。 */
+function warmClipCache(room,where){
+  if(!room||!room.players||!audioCtx) return;
+  Object.keys(S.clipStore).forEach(function(id){
+    var name=(room.players[id]&&room.players[id].name)||id;
+    ["choice","win"].forEach(function(kind){
+      var entry=S.clipStore[id][kind];
+      if(!entry||!entry.data) return;
+      var key=id+"_"+kind+"_"+entry.fp;
+      if(S.warmedClips[key]) return;
+      S.warmedClips[key]=true;
+      var data=entry.data, fp=entry.fp;
+      S.warmChain=(S.warmChain||Promise.resolve()).then(function(){
+        return decodeClip(data).then(function(buf){
+          var st=measureBuffer(buf);
+          dbg("🔥 預載解碼完成（"+where+"）："+name+"「"+clipLabel(kind)+"」"+fp+"，"+statsText(st));
+          if(st.silent) dbg("⚠️ "+name+"「"+clipLabel(kind)+"」近乎冇聲（peak "+
+            (st.peak*100).toFixed(1)+"%），大合唱／宣言入面會好難聽到佢把聲");
+        });
+      }).catch(function(e){
+        delete S.warmedClips[key];
+        dbg("⚠️ 預載解碼失敗（"+where+"）："+name+"「"+clipLabel(kind)+"」"+fp+"："+errText(e)+"（大合唱時會再試）");
+      });
+    });
+  });
 }
 /* 同一時間只容許一段大合唱：新一段開始（新回合）或者離開第四頁
    時，舊一段即刻停聲兼取消回調，唔會遲到觸發揭曉或改按鈕狀態。 */
 var activeChorus=null;
 function stopActiveChorus(){
   if(activeChorus){ var h=activeChorus; activeChorus=null; h.cancel(); }
+}
+function withTimeout(promise,ms){
+  return Promise.race([promise,new Promise(function(resolve){
+    setTimeout(function(){ resolve({__timeout:true}); },ms);
+  })]);
 }
 function playChorus(onDone){
   stopActiveChorus();
@@ -1418,79 +1509,179 @@ function playChorus(onDone){
     if(onDone) onDone();
   }
   if(!room){ dbg("🎵 大合唱開始：未有房間資料，跳過播放"); later(function(){finish("冇房間資料");},300); return; }
+  /* 完整性檢查：存活玩家有幾多個，大合唱就應該有幾多把聲。
+     逐位核對錄音喺唔喺本機（snapshot／本機錄音庫／自己本機版），
+     缺邊個就向 Firebase 補攞邊個，任何一把聲被跳過都要寫明原因，
+     永遠唔准靜靜雞少一把聲。 */
   var ids=aliveIds(room);
-  var clips=ids.map(function(id){
-    var p=room.players[id];
-    return {id:id,name:p.name,audio:p.audioChoice};
-  }).filter(function(c){return c.audio;});
-  if(!clips.length){
-    dbg("🎵 大合唱開始：冇存活玩家嘅音訊可以播");
-    later(function(){finish("冇音訊");},300);
+  var expected=ids.map(function(id){
+    var pl=room.players[id]||{};
+    var audio=null, source=null;
+    if(typeof pl.audioChoice==="string"&&pl.audioChoice.length>100){
+      audio=pl.audioChoice; source="房間資料";
+    }else if(S.clipStore[id]&&S.clipStore[id].choice){
+      audio=S.clipStore[id].choice.data; source="本機錄音庫";
+    }else if(id===S.myId&&S.localAudio.choice){
+      audio=S.localAudio.choice; source="自己本機版";
+    }
+    return {id:id,name:pl.name||nameOf(room,id),audio:audio,source:source,
+            buffer:null,stats:null,skipReason:audio?null:"本機冇呢段錄音"};
+  });
+  dbg("🎵 大合唱完整性檢查：存活玩家 "+expected.length+" 人（"+
+      expected.map(function(c){return c.name;}).join("、")+"），所有出拳卡保持隱藏");
+  expected.forEach(function(c){
+    if(c.audio) dbg("🎵 聲軌核對 "+c.name+"：錄音齊全（來源："+c.source+"，"+clipFingerprint(c.audio)+"）");
+    else dbg("⚠️ 聲軌核對 "+c.name+"：本機缺少「包剪揼聲」，而家向 Firebase 補攞…");
+  });
+  if(!expected.length){
+    dbg("🎵 大合唱開始：冇存活玩家，跳過播放");
+    later(function(){finish("冇存活玩家");},300);
     return;
   }
   var ctx;
   try{ ctx=getCtx(); }
   catch(e){
-    dbg("🎵 大合唱開始：建立 AudioContext 失敗，跳過播放");
     dbg("❌ 大合唱建立 AudioContext 失敗："+errText(e));
     later(function(){finish("音訊引擎失敗");},300);
     return;
   }
-  dbg("🎵 大合唱準備："+clips.length+" 把聲（"+clips.map(function(c){return c.name;}).join("、")+
-      "），所有出拳卡保持隱藏");
   dbg("大合唱音訊引擎狀態：AudioContext="+ctx.state+"，sampleRate="+ctx.sampleRate+"Hz");
-  /* 解碼萬一卡住都唔可以令揭曉永遠唔出現；逾時後唔再遲到開播。 */
+  /* 補攞＋解碼萬一卡住都唔可以令揭曉永遠唔出現；逾時後唔再遲到開播。
+     預載正常嘅話呢度應該即刻完成，12 秒只係最壞情況保險。 */
   later(function(){
     if(!started&&!finished){
-      dbg("⚠️ 大合唱解碼等咗 6 秒仍未開始，跳過今次播放");
-      finish("解碼逾時");
+      var pending=expected.filter(function(c){return !c.buffer;})
+        .map(function(c){return c.name;}).join("、");
+      dbg("⚠️ 大合唱準備等咗 12 秒仍未開始（未就緒："+(pending||"音訊引擎")+"），跳過今次播放");
+      finish("準備逾時");
     }
-  },6000);
-  Promise.all(clips.map(function(c){
-    return decodeClip(c.audio).catch(function(e){ dbg("❌ 解碼 "+c.name+" 把聲失敗："+errText(e)); return null; });
-  })).then(function(buffers){
-    if(finished) return;
-    /* AudioContext 被暫停（切 app／鎖屏／來電打斷）時 currentTime
-       凍結：如果照排程，揭曉計時器會到時揭卡，音訊恢復後合唱先
-       遲到播放，變成揭咗卡先播合唱——間歇出現嘅元兇之一。
-       所以要等引擎真正 running 先開播；等唔到就完全唔排程，
-       跳過今次播放，唔留低遲到聲軌。 */
-    var waitStart=Date.now();
-    (function waitRunning(){
+  },12000);
+  function fetchMissing(c){
+    if(!db||!S.code){
+      c.skipReason="本機冇錄音，又未連接到 Firebase 補攞";
+      dbg("❌ 補攞唔到 "+c.name+" 把聲：未連接到 Firebase，今次大合唱跳過佢");
+      return Promise.resolve();
+    }
+    return withTimeout(roomRef(S.code).child("players/"+c.id+"/audioChoice").once("value"),4000)
+      .then(function(snap){
+        if(finished) return;
+        if(snap&&snap.__timeout){
+          c.skipReason="向 Firebase 補攞錄音逾時（4 秒）";
+          dbg("❌ 補攞 "+c.name+" 把聲逾時（4 秒），今次大合唱跳過佢");
+          return;
+        }
+        var val=snap&&snap.val();
+        if(typeof val==="string"&&val.length>100){
+          c.audio=val; c.source="Firebase 補攞"; c.skipReason=null;
+          var store=S.clipStore[c.id]||(S.clipStore[c.id]={});
+          store.choice={data:val,fp:clipFingerprint(val)};
+          dbg("✅ 已向 Firebase 補攞 "+c.name+"「包剪揼聲」（"+clipFingerprint(val)+"）");
+        }else{
+          c.skipReason="Firebase 都冇呢段錄音";
+          dbg("❌ Firebase 都冇 "+c.name+"「包剪揼聲」，今次大合唱跳過佢；請佢返等候室重錄");
+        }
+      }).catch(function(e){
+        c.skipReason="向 Firebase 補攞錄音失敗："+errText(e);
+        dbg("❌ 補攞 "+c.name+" 把聲失敗："+errText(e)+"，今次大合唱跳過佢");
+      });
+  }
+  function decodeWithRetry(c){
+    if(!c.audio) return Promise.resolve();
+    return decodeClip(c.audio).then(function(buf){
+      c.buffer=buf; c.stats=measureBuffer(buf);
+      dbg("🎵 解碼成功 "+c.name+"（"+clipFingerprint(c.audio)+"）："+statsText(c.stats));
+    }).catch(function(e1){
+      dbg("⚠️ 解碼 "+c.name+" 把聲失敗（"+errText(e1)+"），即刻重試一次…");
+      return decodeClip(c.audio).then(function(buf){
+        c.buffer=buf; c.stats=measureBuffer(buf);
+        dbg("🎵 解碼重試成功 "+c.name+"（"+clipFingerprint(c.audio)+"）："+statsText(c.stats));
+      }).catch(function(e2){
+        c.skipReason="解碼失敗（重試後仍失敗）："+errText(e2);
+        dbg("❌ 解碼 "+c.name+" 把聲重試後仍失敗："+errText(e2)+"，今次大合唱跳過佢");
+      });
+    });
+  }
+  /* 先補齊缺失錄音，再全部解碼好，先至一次過同時排程——
+     慢嗰段解碼唔會令佢遲入或者被掉低。 */
+  Promise.all(expected.filter(function(c){return !c.audio;}).map(fetchMissing))
+    .then(function(){
+      if(finished) return null;
+      return Promise.all(expected.map(decodeWithRetry));
+    })
+    .then(function(){
       if(finished) return;
-      if(ctx.state==="running"){ startPlayback(buffers); return; }
-      if(Date.now()-waitStart>2500){
-        dbg("⚠️ 音訊引擎一直被瀏覽器暫停（"+ctx.state+"），今次大合唱唔排程播放，避免揭曉後先遲到出聲；可以撳「再播一次大合唱」");
-        finish("音訊被暫停，跳過播放");
+      var playable=expected.filter(function(c){return c.buffer;});
+      var skipped=expected.filter(function(c){return !c.buffer;});
+      dbg("🎵 大合唱準備完成："+playable.length+"/"+expected.length+" 把聲就緒"+
+          (skipped.length?("；跳過 "+skipped.map(function(c){
+            return c.name+"（"+(c.skipReason||"未知原因")+"）";}).join("、")):"，齊人齊聲"));
+      if(skipped.length&&S.page===4)
+        $("revealStatus").textContent="⚠️ "+skipped.map(function(c){return c.name;}).join("、")+
+          " 把聲載入唔到（詳情睇 Debug），其餘把聲照播，播完先揭曉…";
+      if(!playable.length){
+        dbg("🎵 大合唱開始：冇任何一把聲可以播");
+        later(function(){finish("冇音訊");},300);
         return;
       }
-      try{
-        var p=ctx.resume();
-        if(p&&p.catch) p.catch(function(){});
-      }catch(e){}
-      later(waitRunning,120);
-    })();
-  }).catch(function(e){
-    dbg("❌ 大合唱播放失敗："+errText(e));
-    later(function(){finish("播放失敗");},300);
-  });
-  function startPlayback(buffers){
+      /* AudioContext 被暫停（切 app／鎖屏／來電打斷）時 currentTime
+         凍結：如果照排程，揭曉計時器會到時揭卡，音訊恢復後合唱先
+         遲到播放，變成揭咗卡先播合唱。所以要等引擎真正 running
+         先開播；等唔到就完全唔排程，唔留低遲到聲軌。 */
+      var waitStart=Date.now();
+      (function waitRunning(){
+        if(finished) return;
+        if(ctx.state==="running"){ startPlayback(playable); return; }
+        if(Date.now()-waitStart>2500){
+          dbg("⚠️ 音訊引擎一直被瀏覽器暫停（"+ctx.state+"），今次大合唱唔排程播放，避免揭曉後先遲到出聲；可以撳「再播一次大合唱」");
+          finish("音訊被暫停，跳過播放");
+          return;
+        }
+        try{
+          var pr=ctx.resume();
+          if(pr&&pr.catch) pr.catch(function(){});
+        }catch(e){}
+        later(waitRunning,120);
+      })();
+    }).catch(function(e){
+      dbg("❌ 大合唱播放失敗："+errText(e));
+      later(function(){finish("播放失敗");},300);
+    });
+  function startPlayback(playable){
     if(finished) return;
-    var startAt=ctx.currentTime+0.06, played=0;
-    buffers.forEach(function(buf,i){
-      if(!buf) return;
-      var st=measureBuffer(buf);
-      dbg("大合唱聲軌 "+clips[i].name+"（audioChoice，"+clipFingerprint(clips[i].audio)+"）："+statsText(st));
-      if(st.silent) dbg("⚠️ "+clips[i].name+" 嗰段「包剪揼聲」近乎冇聲，大合唱入面會聽唔到佢把聲");
-      var src=ctx.createBufferSource(); src.buffer=buf;
-      var gain=ctx.createGain(); gain.gain.value=1/Math.sqrt(clips.length);
-      src.connect(gain); gain.connect(ctx.destination);
-      src.start(startAt); sources.push(src); played++;
+    /* 全部聲軌排同一個開始時間；每把聲按自己嘅 RMS 做音量正規化
+       （太細聲嘅拉大、太大聲嘅壓細，上限 +15.6dB 防噪音爆棚，
+       同時唔俾 peak 過載），再經壓縮器防疊聲爆音蓋過細聲嗰把。
+       「聽唔到某人」好多時唔係冇咗把聲，係佢太細聲被其他人蓋過。 */
+    var comp=null;
+    try{
+      comp=ctx.createDynamicsCompressor();
+      comp.threshold.value=-18; comp.knee.value=24; comp.ratio.value=8;
+      comp.attack.value=0.003; comp.release.value=0.25;
+      comp.connect(ctx.destination);
+    }catch(e){ comp=null; dbg("⚠️ 建立壓縮器失敗（"+errText(e)+"），直接輸出"); }
+    var startAt=ctx.currentTime+0.06;
+    playable.forEach(function(c){
+      var st=c.stats||measureBuffer(c.buffer);
+      var gainVal=1;
+      if(st.rms>0.0005) gainVal=0.14/st.rms;
+      gainVal=Math.max(0.25,Math.min(6,gainVal));
+      if(st.peak>0) gainVal=Math.min(gainVal,0.95/st.peak);
+      var applied=gainVal/Math.sqrt(playable.length);
+      dbg("🎵 聲軌排程 "+c.name+"（"+clipFingerprint(c.audio)+"）：peak "+
+          (st.peak*100).toFixed(1)+"%（"+dbfs(st.peak)+"），RMS "+
+          (st.rms*100).toFixed(2)+"%（"+dbfs(st.rms)+"），正規化增益 x"+
+          gainVal.toFixed(2)+"（"+(gainVal>=1?"+":"")+
+          (20*Math.log(gainVal)/Math.LN10).toFixed(1)+"dB），已排程同一時間播放");
+      if(st.silent) dbg("⚠️ "+c.name+" 嗰段「包剪揼聲」近乎冇聲，就算拉大增益都可能聽唔清，請佢重錄大聲啲");
+      var src=ctx.createBufferSource(); src.buffer=c.buffer;
+      var gain=ctx.createGain(); gain.gain.value=applied;
+      src.connect(gain); gain.connect(comp||ctx.destination);
+      src.start(startAt); sources.push(src);
     });
     started=true;
-    var dur=buffers.reduce(function(m,b){return b?Math.max(m,b.duration):m;},0)||3;
-    dbg("🎵 大合唱開始播放："+played+" 把聲同時播放（"+
-        clips.map(function(c){return c.name;}).join("、")+"），約 "+dur.toFixed(1)+" 秒");
+    var dur=playable.reduce(function(m,c){return Math.max(m,c.buffer.duration);},0)||3;
+    dbg("🎵 大合唱開始播放："+playable.length+"/"+expected.length+" 把聲同時播放（"+
+        playable.map(function(c){return c.name;}).join("、")+"），約 "+dur.toFixed(1)+" 秒");
     /* 揭曉要等音訊時鐘真係行完，唔係牆鐘：中途被暫停就唔好
        照揭卡。牆鐘上限做保險，超時就停聲軌先揭，唔留遲到播放。 */
     var endAt=startAt+dur+0.21, wallCap=Date.now()+dur*1000+4000;
@@ -1537,6 +1728,7 @@ document.querySelectorAll(".choice").forEach(function(btn){
     if(!S.code||!S.room) return;
     var move=btn.dataset.move;
     getCtx();
+    if(S.room) warmClipCache(S.room,"出拳");
     roomRef(S.code).child("choices/"+S.myId).set(move)
       .then(function(){ dbg("我出咗："+MOVE[move].label); })
       .catch(function(e){ dbg(fbErr(e,"出拳")); });
@@ -1595,6 +1787,8 @@ function render(room){
   if(isHost()&&room.status==="finished") hostFinishIfReady(false);
 }
 function renderLobby(room,all){
+  /* 等候室一有新錄音上傳就預載解碼，唔好等到大合唱先臨急解碼 */
+  warmClipCache(room,"等候室");
   $("roomCode2").textContent=S.code;
   var readyCount=all.filter(function(p){return p.ready;}).length;
   $("lobbyCount").textContent="而家有 "+all.length+" / 8 人，"+readyCount+" 人已準備好";
@@ -1681,6 +1875,8 @@ function scoreLines(room,all){
   }).join("");
 }
 function renderChoosing(room,all,alive,chosenCount){
+  /* 出拳頁等緊嗰陣再預載一次（已預載嘅會跳過），確保第四頁齊聲 */
+  warmClipCache(room,"出拳頁");
   $("modeTitle3").textContent="🎲 "+MODES[room.mode]+" · 第 "+room.setNumber+" 鋪 · 第 "+room.roundNumber+" 回合";
   $("scoreBox").innerHTML=scoreLines(room,all);
   var hist=Object.keys(room.history||{}).map(function(k){return room.history[k];})
@@ -1906,6 +2102,7 @@ function renderReveal(room,all,alive){
   }
 }
 function renderChampion(room,all){
+  warmClipCache(room,"冠軍頁");
   var champ=room.players[room.championId];
   $("champName").textContent=champ?champ.name:"—";
   $("champMode").textContent="模式："+MODES[room.mode]+" · 共玩咗 "+room.setNumber+" 鋪";
