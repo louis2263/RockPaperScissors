@@ -1,136 +1,384 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-HK">
 <head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>包剪揼 Firebase 多人遊戲</title>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:,">
+<title>包剪揼遊戲</title>
+<script>
+/* 圖片後備（要喺圖片載入之前定義）：先用同目錄相對檔名，
+   搵唔到先試 assets/，再唔得就去 GitHub 原圖。 */
+function imgFallback(el){
+  var file=(el.getAttribute("src")||"").split("/").pop();
+  var step=+(el.dataset.fb||0); el.dataset.fb=step+1;
+  if(step===0) el.src="assets/"+file;
+  else if(step===1) el.src="https://raw.githubusercontent.com/louis2263/together/main/"+file;
+  else el.onerror=null;
+}
+</script>
 <style>
-*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui, -apple-system, sans-serif;}
-body{min-height:100vh;background:#222;color:#fff;overflow-x:hidden;padding-bottom:140px;}
-.page{display:none;min-height:100vh;padding:1rem;background-size:cover;background-position:center;}
-.page.active{display:block;}
-
-#page1{background-image:url('background01.jpg');}
-#page2{background-image:url('background02.jpg');}
-#page3{background-image:url('background03.jpg');}
-#page4{background-image:url('background04.jpg');}
-#page5{background-image:url('background05.jpg');}
-
-.box{background:rgba(0,0,0,0.68);padding:1.2rem;border-radius:12px;margin:1rem 0;backdrop-filter:blur(4px);}
-input,select,button{padding:0.75rem;font-size:1rem;border-radius:8px;border:none;margin:0.4rem 0;}
-button{background:#2772db;color:white;cursor:pointer;font-weight:bold;transition:0.2s;}
-button:hover:not(:disabled){background:#1d5bb5;}
-button:disabled{background:#555;color:#aaa;cursor:not-allowed;}
-
-.choice-buttons{display:flex;gap:12px;justify-content:center;margin:1.2rem 0;}
-.choice-btn{padding:8px;border:3px solid transparent;border-radius:12px;background:rgba(255,255,255,0.15);}
-.choice-btn.selected{border-color:#00e676;background:rgba(0,230,118,0.25);transform:scale(1.05);}
-.choice-btn img{width:80px;height:80px;object-fit:cover;border-radius:8px;display:block;}
-
-.punch-item{margin:8px 0;padding:8px;background:rgba(255,255,255,0.1);border-radius:8px;}
-.status-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:0.85rem;margin-left:6px;}
-.badge-elim{background:#e53935;color:#fff;}
-.badge-alive{background:#43a047;color:#fff;}
-
-#debug{position:fixed;bottom:5px;left:5px;right:5px;height:120px;background:rgba(0,0,0,0.85);color:#0f0;font-size:11px;overflow:auto;padding:6px;border-radius:6px;z-index:9999;font-family:monospace;}
-
-h2, h3{margin:0.5rem 0;}
+:root{
+  --ink:#2b2118; --paper:rgba(255,253,246,.94); --line:#2b2118;
+  --red:#ff5a4e; --red-d:#d93a30; --teal:#0e9b8a; --teal-d:#07796b;
+  --amber:#ffb703; --blue:#3a86ff; --muted:#6f6252; --ok:#12805c;
+  --debug-h:104px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;overflow-x:clip}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{
+  font-family:"PingFang HK","PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;
+  color:var(--ink); background:#ffe45e; min-height:100dvh; font-size:16px;
+  padding-bottom:calc(var(--debug-h) + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+}
+button,input{font:inherit}
+button{min-height:48px;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+img{max-width:100%}
+.bg{position:fixed;inset:0;z-index:-1;overflow:hidden;background:#ffe45e}
+.bg img{width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
+.wrap{width:100%;max-width:560px;margin:0 auto;padding:10px 12px 18px}
+.page{display:none}
+.page.active{display:block}
+.card{
+  background:var(--paper);border:3px solid var(--line);border-radius:18px;
+  box-shadow:0 5px 0 rgba(43,33,24,.85);padding:14px;margin:10px 0;
+}
+h1{font-size:clamp(26px,7.5vw,34px);margin:2px 0;line-height:1.2;letter-spacing:.02em;text-align:center}
+h2{font-size:18px;margin:0 0 8px;line-height:1.3}
+.sub{text-align:center;color:var(--muted);margin:0 0 4px;font-size:14px;line-height:1.45}
+label.f{display:block;font-weight:700;font-size:15px;margin:12px 0 5px}
+input[type=text],input[type=tel]{
+  width:100%;min-height:48px;border:3px solid var(--line);border-radius:13px;
+  padding:9px 12px;font-size:17px;background:#fff;color:var(--ink);outline:none;
+}
+input:focus{border-color:var(--blue)}
+.btn{
+  display:block;width:100%;border:3px solid var(--line);border-radius:15px;
+  padding:11px 14px;font-size:17px;font-weight:800;color:#fff;background:var(--red);
+  box-shadow:0 4px 0 var(--line);margin:10px 0 2px;min-height:50px;
+  transition:transform .06s,box-shadow .06s;
+}
+.btn:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--line)}
+.btn.teal{background:var(--teal)} .btn.blue{background:var(--blue)}
+.btn.ghost{background:#fff;color:var(--ink);box-shadow:0 4px 0 var(--line)}
+.btn.small{font-size:15px;padding:8px 12px;min-height:44px}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);margin:14px 0 0;font-weight:700;font-size:15px}
+.or::before,.or::after{content:"";flex:1;border-top:2px dashed #c9b896}
+.msg{min-height:20px;font-size:14px;font-weight:700;margin-top:8px;line-height:1.45}
+.msg.err{color:var(--red-d)} .msg.ok{color:var(--ok)}
+.roomcode{text-align:center;font-size:15px;font-weight:700;color:var(--muted)}
+.roomcode b{display:block;font-size:40px;letter-spacing:.16em;color:var(--ink);line-height:1.15}
+.logbox{
+  background:#fff;border:2px solid #e3d5b8;border-radius:13px;padding:8px 11px;
+  max-height:118px;overflow-y:auto;font-size:15px;line-height:1.5;overflow-wrap:anywhere;
+}
+.logbox .ready{color:var(--ok);font-weight:800}
+.logbox .empty{color:var(--muted)}
+.players{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}
+.chip{
+  border:2px solid var(--line);border-radius:999px;background:#fff;padding:5px 10px;
+  font-size:14px;font-weight:700;display:inline-flex;align-items:center;gap:6px;min-height:32px;
+  max-width:100%;overflow-wrap:anywhere;
+}
+.chip .dot{width:9px;height:9px;border-radius:50%;background:#bbb;flex:none}
+.chip .dot.on{background:#22b573}
+.chip.me{background:#fff3c4}
+.chip .tag{font-size:12px;background:var(--amber);border-radius:6px;padding:1px 6px;border:1.5px solid var(--line)}
+.rec-row{display:flex;gap:8px;margin:9px 0}
+.rec-row .btn{margin:0;font-size:16px;padding:10px 8px;white-space:nowrap}
+.rec-row .main{flex:1;min-width:0}
+.rec-row .play{flex:0 0 88px}
+.rec-state{font-size:13px;color:var(--muted);margin:-3px 0 6px;min-height:18px}
+.rec-state.done{color:var(--ok);font-weight:700}
+.modes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.mode-btn{
+  border:3px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);
+  font-size:16px;font-weight:800;padding:10px 6px;box-shadow:0 4px 0 var(--line);min-height:50px;
+}
+.mode-btn.sel{background:var(--amber)}
+.mode-btn:disabled{opacity:1}
+.mode-btn.sel:disabled{background:var(--amber)}
+.hint{font-size:13px;color:var(--muted);line-height:1.5;margin:8px 0}
+.score{font-size:16px;line-height:1.6;overflow-wrap:anywhere}
+.score b{font-size:17px}
+.hist{font-size:14px;line-height:1.55;color:#4a3f30;max-height:118px;overflow-y:auto;overflow-wrap:anywhere}
+.hist .empty{color:var(--muted)}
+.choices{display:flex;gap:8px;margin-top:4px}
+.choice{
+  flex:1;min-width:0;border:3px solid var(--line);border-radius:17px;background:#fff;padding:8px 2px 6px;
+  box-shadow:0 4px 0 var(--line);color:var(--ink);font-weight:900;font-size:18px;min-height:0;
+  transition:transform .08s,background .08s;
+}
+.choice img{width:100%;max-width:92px;aspect-ratio:1;object-fit:contain;display:block;margin:0 auto 1px;border-radius:11px}
+.choice:active:not(:disabled){transform:scale(.96)}
+.choice.sel{background:var(--amber);transform:translateY(3px);box-shadow:0 1px 0 var(--line)}
+.waiting{text-align:center;font-size:15px;font-weight:700;margin-top:10px;min-height:22px;line-height:1.45;overflow-wrap:anywhere}
+.reveal-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:8px}
+.reveal{
+  background:#fff;border:3px solid var(--line);border-radius:15px;padding:8px 3px;text-align:center;
+  opacity:0;transform:scale(.7) translateY(12px);min-width:0;
+}
+.reveal.show{opacity:1;transform:none;transition:opacity .25s,transform .3s cubic-bezier(.2,1.6,.4,1)}
+.reveal img{width:56px;height:56px;object-fit:contain;border-radius:9px}
+.reveal .nm{font-weight:900;font-size:15px;word-break:break-all;line-height:1.3}
+.reveal .mv{color:var(--muted);font-weight:700;font-size:14px}
+.reveal.out{opacity:.55}
+.reveal.out.show{opacity:.55}
+.reveal .badge{display:inline-block;margin-top:3px;font-size:12px;font-weight:800;border:2px solid var(--line);border-radius:999px;padding:1px 7px;background:#d9f5e5;white-space:nowrap}
+.reveal .badge.outb{background:#ffe0dd}
+.result{font-size:16px;line-height:1.6;overflow-wrap:anywhere}
+.result .big{font-size:20px;font-weight:900}
+.champ{text-align:center;padding:4px 0 0}
+.champ .crown{font-size:44px;line-height:1}
+.champ .name{font-size:clamp(28px,9vw,38px);font-weight:900;word-break:break-all;margin:4px 0;line-height:1.2}
+.host-tools{margin-top:12px;border-top:2px dashed #c9b896;padding-top:10px}
+.host-tools .btn{margin-top:6px}
+/* debug window: fixed bottom, body reserves space so it never covers content */
+#debug{
+  position:fixed;left:0;right:0;bottom:0;z-index:50;background:#171310;color:#d8f3c5;
+  border-top:3px solid var(--line);height:var(--debug-h);
+  padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
+  display:flex;flex-direction:column;font-family:ui-monospace,Menlo,Consolas,monospace;
+}
+#debug.collapsed{height:36px}
+#debug .bar{display:flex;align-items:center;gap:6px;padding:3px 9px;flex:none}
+#debug .bar b{font-size:13px;color:#ffd166;margin-right:auto}
+#debug .bar button{
+  min-height:30px;min-width:50px;border:1.5px solid #5a4a38;border-radius:8px;
+  background:#2a211a;color:#ffe9b8;font-size:13px;padding:3px 9px;
+}
+#debugLog{flex:1;overflow-y:auto;padding:1px 9px 7px;font-size:11.5px;line-height:1.45;white-space:pre-wrap;word-break:break-all}
+#debug.collapsed #debugLog{display:none}
+/* 細屏手機（闊度 380px 或以下） */
+@media (max-width:380px){
+  .wrap{padding:8px 10px 16px}
+  .card{padding:12px;margin:8px 0}
+  .btn{font-size:16px}
+  .roomcode b{font-size:36px}
+  .choice{font-size:17px}
+  .choice img{max-width:80px}
+  .rec-row .play{flex-basis:80px}
+  .rec-row .btn{font-size:15px}
+  .mode-btn{font-size:15px}
+}
+/* 矮屏／橫置手機：再壓縮高度，減少捲動 */
+@media (max-height:700px){
+  :root{--debug-h:88px}
+  .logbox{max-height:92px}
+  .hist{max-height:88px}
+  .choice img{max-width:74px}
+  .roomcode b{font-size:34px}
+  .card{padding:12px}
+}
+@media (max-height:480px){
+  :root{--debug-h:72px}
+  .wrap{max-width:640px;padding-top:6px}
+  h1{font-size:24px}
+  .logbox{max-height:72px}
+  .hist{max-height:64px}
+  .choice img{max-width:60px}
+  .reveal img{width:44px;height:44px}
+}
+/* 大屏／桌面：畀返多少少呼吸空間 */
+@media (min-width:700px){
+  .wrap{padding:22px 16px 30px}
+  .card{padding:18px 18px;margin:14px 0}
+}
 </style>
 </head>
 <body>
+<div class="bg"><img id="bgImg" src="background01.jpg" alt="" onerror="imgFallback(this)"></div>
 
-<!-- 第一頁：大廳 -->
-<div id="page1" class="page active">
-  <div class="box">
-    <h2>✊✌️🖐️ 包剪揼多人連線</h2>
-    <div>你的名字：<input id="myName" placeholder="輸入名字 (勿含特殊符號)" maxlength="12"></div>
-    <div>
-      <button id="btnCreateRoom">🏠 房主：開新房間</button>
+<main class="wrap">
+
+  <!-- 第一頁：入名 / 開房 / 入房 -->
+  <section class="page active" id="page1">
+    <div class="card">
+      <h1>包剪揼派對</h1>
+      <p class="sub">開房邀朋友，錄低把聲，一齊大合唱出拳！</p>
+      <label class="f" for="nameInput">你嘅名字</label>
+      <input type="text" id="nameInput" maxlength="12" placeholder="例如：Louis" autocomplete="off">
+      <button class="btn" id="createBtn">🏠 我做房主，開新房間</button>
+      <div class="or">或者</div>
+      <label class="f" for="codeInput">輸入四位數字房間號碼</label>
+      <input type="tel" id="codeInput" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="例如：1234" autocomplete="off">
+      <button class="btn teal" id="joinBtn">🚪 加入房間</button>
+      <p class="hint">每間房最多 8 個人玩。房主開房後會自動生成四位數字號碼，話畀朋友知就可以入嚟。</p>
+      <div class="msg" id="msg1"></div>
     </div>
-    <hr style="border-color:rgba(255,255,255,0.2);margin:0.8rem 0;">
-    <div>
-      <input id="roomIdJoin" placeholder="輸入4位房間號碼" maxlength="4" inputmode="numeric">
-      <button id="btnJoinRoom">🚪 房客：進房間</button>
+  </section>
+
+  <!-- 第二頁：等候室 + 錄音 -->
+  <section class="page" id="page2">
+    <div class="card">
+      <div class="roomcode">房間號碼<b id="roomCode2">----</b></div>
+      <p class="sub" id="lobbyCount"></p>
+      <div class="logbox" id="lobbyLog"></div>
+      <div class="players" id="playerChips"></div>
     </div>
-  </div>
-</div>
 
-<!-- 第二頁：等待室與錄音 -->
-<div id="page2" class="page">
-  <div class="box">
-    <h2>房間號：<span id="showRoomId" style="color:#ffd54f;"></span></h2>
-    <div id="roomLog" class="box" style="max-height:180px;overflow:auto;"></div>
+    <div class="card">
+      <h2>🎙️ 錄低你把聲（每段強制 3 秒）</h2>
+      <p class="hint">第一段：大嗌「包、剪、揼！」出拳嗰陣全房人把聲會疊埋一齊播。<br>
+      第二段：勝利宣言，贏咗嗰陣播畀大家聽。唔滿意可以隨時重錄。</p>
 
-    <h3>🎙️ 語音錄製 (支援手機/電腦)</h3>
-    <button id="btnRecSound">錄包剪揼音效 (3秒)</button>
-    <button id="btnPlaySound">試聽音效</button>
-    <br>
-    <button id="btnRecVictory">錄勝利宣言 (3秒)</button>
-    <button id="btnPlayVictory">試聽勝利宣言</button>
+      <div class="rec-row">
+        <button class="btn main" id="recChoiceBtn">🎤 錄「包剪揼」聲</button>
+        <button class="btn ghost play" id="playChoiceBtn" disabled>▶ 試聽</button>
+      </div>
+      <div class="rec-state" id="stateChoice">未錄</div>
 
-    <div id="hostControls" style="margin-top:1rem;border-top:1px solid rgba(255,255,255,0.2);padding-top:0.8rem;">
-      <h3>⚙️ 房主設定遊戲模式</h3>
-      <select id="gameModeSel">
-        <option value="oneRound">大逃殺：一鋪定勝負 (淘汰制)</option>
-        <option value="bestOf3">積分制：贏兩鋪 (先得2分勝)</option>
-        <option value="bestOf5">積分制：贏三鋪 (先得3分勝)</option>
-        <option value="consec2">連勝制：連贏兩鋪</option>
-      </select>
-      <br>
-      <button id="btnStartGame" style="background:#00c853;width:100%;margin-top:0.6rem;">🚀 開始遊戲</button>
+      <div class="rec-row">
+        <button class="btn blue main" id="recWinBtn">🏆 錄勝利宣言</button>
+        <button class="btn ghost play" id="playWinBtn" disabled>▶ 試聽</button>
+      </div>
+      <div class="rec-state" id="stateWin">未錄</div>
+      <div class="msg" id="msg2"></div>
     </div>
-  </div>
-</div>
 
-<!-- 第三頁：出拳階段 -->
-<div id="page3" class="page">
-  <div class="box">
-    <h3>模式：<span id="curModeText" style="color:#4fc3f7;"></span></h3>
-    <div id="scoreBox" class="box"></div>
-    
-    <div id="actionArea">
-      <p id="choicePrompt" style="text-align:center;font-weight:bold;margin-top:0.5rem;">請選擇你要出的拳：</p>
-      <div class="choice-buttons">
-        <button class="choice-btn" data-val="paper"><img src="paper.jpg" alt="包"><div>包</div></button>
-        <button class="choice-btn" data-val="scissors"><img src="scissors.jpg" alt="剪"><div>剪</div></button>
-        <button class="choice-btn" data-val="rock"><img src="rock.jpg" alt="揼"><div>揼</div></button>
+    <div class="card">
+      <h2>🎲 遊戲模式</h2>
+      <div class="modes" id="modeGrid"></div>
+      <p class="hint" id="modeHint"></p>
+      <button class="btn" id="startBtn">▶ 開始遊戲</button>
+      <div class="waiting" id="startHint"></div>
+      <button class="btn ghost small" id="leaveBtn">離開房間</button>
+      <div class="host-tools" id="hostTools2" style="display:none">
+        <p class="hint">房主工具（有人斷線卡住先用）：</p>
+        <button class="btn ghost small" id="forceClearBtn2">⚠️ 強制清除成間房</button>
       </div>
     </div>
+  </section>
 
-    <div id="spectatorMsg" style="display:none;text-align:center;padding:1rem;background:rgba(229,57,53,0.3);border-radius:8px;">
-      💀 你已被淘汰，正在觀戰中...
+  <!-- 第三頁：出拳 -->
+  <section class="page" id="page3">
+    <div class="card">
+      <h2 id="modeTitle3"></h2>
+      <div class="score" id="scoreBox"></div>
+      <h2 style="margin-top:14px">📜 過往紀錄</h2>
+      <div class="hist" id="histBox"></div>
     </div>
+    <div class="card">
+      <h2 id="chooseTitle">出拳啦！</h2>
+      <p class="hint">包贏揼 · 揼贏剪 · 剪贏包。全部存活玩家出齊拳就會一齊揭曉。</p>
+      <div class="choices">
+        <button class="choice" data-move="paper"><img src="paper.jpg" alt="包" onerror="imgFallback(this)">包</button>
+        <button class="choice" data-move="scissors"><img src="scissors.jpg" alt="剪" onerror="imgFallback(this)">剪</button>
+        <button class="choice" data-move="rock"><img src="rock.jpg" alt="揼" onerror="imgFallback(this)">揼</button>
+      </div>
+      <div class="waiting" id="wait3"></div>
+    </div>
+  </section>
 
-    <p id="waitStatusText" style="text-align:center;color:#ffd54f;margin-top:0.5rem;">等待全部存活玩家出拳...</p>
+  <!-- 第四頁：大合唱 + 揭曉 -->
+  <section class="page" id="page4">
+    <div class="card">
+      <h2>🎵 包剪揼大合唱！</h2>
+      <div class="reveal-grid" id="revealGrid"></div>
+      <button class="btn ghost small" id="chorusBtn">🔊 再播一次大合唱</button>
+    </div>
+    <div class="card" id="resultCard" style="visibility:hidden">
+      <div class="result" id="resultBox"></div>
+      <button class="btn" id="nextBtn">下一輪 ➜</button>
+      <div class="waiting" id="wait4"></div>
+      <div class="host-tools" id="hostTools4" style="display:none">
+        <p class="hint">房主工具（有人斷線卡住先用）：</p>
+        <button class="btn ghost small" id="forceNextBtn">⚠️ 唔等啦，強制去下一輪</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 第五頁：冠軍 -->
+  <section class="page" id="page5">
+    <div class="card">
+      <div class="champ">
+        <div class="crown">👑</div>
+        <div class="sub">最終勝利者</div>
+        <div class="name" id="champName"></div>
+        <p class="sub" id="champMode"></p>
+      </div>
+      <button class="btn blue" id="playChampBtn">🏆 播放勝利宣言</button>
+      <button class="btn" id="finishBtn">🎉 完成，清除房間資料</button>
+      <div class="waiting" id="wait5"></div>
+      <div class="host-tools" id="hostTools5" style="display:none">
+        <p class="hint">房主工具（有人斷線卡住先用）：</p>
+        <button class="btn ghost small" id="forceClearBtn5">⚠️ 強制清除成間房</button>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<div id="debug">
+  <div class="bar">
+    <b>🐛 Debug</b>
+    <button id="dbgCopy">複製</button>
+    <button id="dbgClear">清除</button>
+    <button id="dbgToggle">收起</button>
   </div>
+  <div id="debugLog"></div>
 </div>
 
-<!-- 第四頁：回合結算 -->
-<div id="page4" class="page">
-  <div class="box">
-    <h3>⚔️ 回合結果</h3>
-    <div id="showPunch" class="box"></div>
-    <div id="showElim" class="box" style="font-size:1.1rem;line-height:1.6;"></div>
-    <h2 style="text-align:center;margin-top:1rem;">下一階段倒數：<span id="countDownText" style="color:#ff5252;">3</span></h2>
-  </div>
-</div>
-
-<!-- 第五頁：最終勝利 -->
-<div id="page5" class="page">
-  <div class="box" style="text-align:center;">
-    <h2>🎉 最終勝利者 🎉</h2>
-    <h1 id="winnerName" style="color:#ffd54f;font-size:2.5rem;margin:1rem 0;"></h1>
-    <button id="btnEndGame" style="background:#e53935;">完結，清除房間並返回大廳</button>
-  </div>
-</div>
-
-<div id="debug"></div>
-
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script>
-// ========= Firebase Config (已填入你的專案設定) =========
-const firebaseConfig = {
+"use strict";
+/* ============ 基本工具 ============ */
+var $ = function(id){ return document.getElementById(id); };
+function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+/* 圖片：先用同目錄相對檔名（放喺 GitHub repo 根目錄就啱），
+   搵唔到先試 assets/，再唔得就去 GitHub 原圖。 */
+function imgFallback(el){
+  var file = el.getAttribute("src").split("/").pop();
+  var step = +(el.dataset.fb||0);
+  el.dataset.fb = step+1;
+  if(step===0) el.src = "assets/"+file;
+  else if(step===1) el.src = "https://raw.githubusercontent.com/louis2263/together/main/"+file;
+  else el.onerror = null;
+}
+var BG = {1:"background01.jpg",2:"background02.jpg",3:"background03.jpg",4:"background04.jpg",5:"background05.jpg"};
+var MOVE = {paper:{label:"包",img:"paper.jpg",beats:"rock"},
+            scissors:{label:"剪",img:"scissors.jpg",beats:"paper"},
+            rock:{label:"揼",img:"rock.jpg",beats:"scissors"}};
+var MODES = {single:"一鋪定勝負",win2:"贏兩鋪",win3:"贏三鋪",streak2:"連贏兩鋪"};
+
+/* ============ Debug 視窗 ============ */
+var dbgLines = [];
+function dbg(msg){
+  var t = new Date();
+  var ts = [t.getHours(),t.getMinutes(),t.getSeconds()].map(function(n){return String(n).padStart(2,"0");}).join(":");
+  var line = "["+ts+"] "+msg;
+  dbgLines.push(line); if(dbgLines.length>300) dbgLines.shift();
+  var box = $("debugLog");
+  box.textContent = dbgLines.join("\n");
+  box.scrollTop = box.scrollHeight;
+  if(window.console) console.log(line);
+}
+$("dbgClear").onclick = function(){ dbgLines=[]; $("debugLog").textContent=""; };
+$("dbgToggle").onclick = function(){
+  var d = $("debug"), collapsed = d.classList.toggle("collapsed");
+  /* 收起時固定 36px；展開時清除 inline 值，交返 CSS 按屏幕高度決定 */
+  document.documentElement.style.setProperty("--debug-h", collapsed?"36px":"");
+  this.textContent = collapsed?"展開":"收起";
+};
+$("dbgCopy").onclick = function(){
+  var text = dbgLines.join("\n"), btn = this;
+  function done(){ btn.textContent="已複製"; setTimeout(function(){btn.textContent="複製";},1500); }
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done).catch(function(){ fallbackCopy(); });
+  } else fallbackCopy();
+  function fallbackCopy(){
+    var ta=document.createElement("textarea"); ta.value=text; document.body.appendChild(ta);
+    ta.select(); try{ document.execCommand("copy"); }catch(e){}
+    document.body.removeChild(ta); done();
+  }
+};
+
+/* ============ Firebase ============ */
+var firebaseConfig = {
   apiKey: "AIzaSyBUI5N2IZO_2erP6nNHuWB-Q6T7Mrjl_m0",
   authDomain: "game-ad81e.firebaseapp.com",
   databaseURL: "https://game-ad81e-default-rtdb.asia-southeast1.firebasedatabase.app",
@@ -140,770 +388,720 @@ const firebaseConfig = {
   appId: "1:524468263754:web:6ff2273f778277cf22ffb3",
   measurementId: "G-GSWSWK4WEL"
 };
-firebase.initializeApp(firebaseConfig);
-const db = firebase.database();
-
-// =========== 全域變數 ===========
-let myName = "";
-let roomId = "";
-let isHost = false;
-let myChoice = "";
-let playerRef = null;
-let roomRef = null;
-
-// 狀態鎖與防重複機制
-let isProcessingRound = false;
-let lastProcessedRound = -1;
-let victoryPlayed = false;
-
-let mediaStream = null;
-let mediaRecorder = null;
-let recChunks = [];
-const RECORD_SEC = 3;
-let recCountdownTimer = null;
-let recCount = 0;
-let localAudioCache = {};
-let audioCtx = null;
-let currentRecType = null;
-
-const MODE_NAMES = {
-  oneRound: "大逃殺：一鋪定勝負 (淘汰制)",
-  bestOf3: "積分制：贏兩鋪",
-  bestOf5: "積分制：贏三鋪",
-  consec2: "連勝制：連贏兩鋪"
-};
-
-const debugDiv = document.getElementById('debug');
-function logDebug(s){
-  if(!debugDiv) return;
-  debugDiv.innerText += new Date().toLocaleTimeString() + " | " + s + "\n";
-  debugDiv.scrollTop = debugDiv.scrollHeight;
-}
-
-// 捕捉所有未處理的錯誤並顯示在螢幕下方 Debug 框，方便手機直接除錯
-window.onerror = function(msg, url, line) {
-  logDebug("❌ 程式錯誤 (第" + line + "行): " + msg);
-};
-window.addEventListener("unhandledrejection", function(event) {
-  logDebug("❌ 非同步/Firebase錯誤: " + (event.reason?.message || event.reason));
-});
-
-logDebug("✅ 網頁與腳本載入成功，準備就緒");
-
-// 測試 Firebase 連線狀態
-db.ref(".info/connected").on("value", (snap) => {
-  if (snap.val() === true) {
-    logDebug("🟢 已成功連線至 Firebase 伺服器");
-  } else {
-    logDebug("🟡 正在連線 Firebase 伺服器...");
-  }
-});
-
-function showPage(id){
-  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
-  document.getElementById(id).classList.add('active');
-}
-
-function genRoomId(){
-  return String(Math.floor(1000 + Math.random()*9000));
-}
-
-function sleep(ms){
-  return new Promise(resolve=>setTimeout(resolve,ms));
-}
-
-function sanitizeName(name){
-  // 移除 Firebase Key 禁止的字元 . # $ [ ] /
-  return name.replace(/[.#$\[\]\/]/g, "").trim();
-}
-
-// =========== 音訊工具函數 (相容 iOS Safari 與 Android/PC) ===========
-async function blobToBase64(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(blob);
-  });
-}
-
-function base64ToBlob(b64Str) {
-  const arr = b64Str.split(',');
-  const mimeMatch = arr[0].match(/:(.*?);/);
-  const mime = mimeMatch ? mimeMatch[1] : 'audio/webm';
-  const bstr = atob(arr[1]);
-  let n = bstr.length;
-  const u8arr = new Uint8Array(n);
-  while(n--){ u8arr[n] = bstr.charCodeAt(n); }
-  return new Blob([u8arr], {type:mime});
-}
-
-function initAudioContext(){
-  if(!audioCtx){
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  }
-  if(audioCtx.state === 'suspended') audioCtx.resume();
-}
-
-function getSupportedMimeType() {
-  const types = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/mp4",
-    "audio/aac",
-    "audio/ogg"
-  ];
-  for (const t of types) {
-    if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) {
-      return t;
-    }
-  }
-  return "";
-}
-
-async function startRecord(recType){
-  initAudioContext();
-  if(mediaRecorder && mediaRecorder.state !== "inactive"){
-    logDebug("正在錄音中，無法重複觸發");
-    return;
-  }
-  currentRecType = recType;
-  recChunks = [];
-  recCount = RECORD_SEC;
-
+var db = null;
+function initFirebase(){
   try{
-    mediaStream = await navigator.mediaDevices.getUserMedia({audio:true});
-  }catch(err){
-    alert("無法取得麥克風權限，請允許瀏覽器使用麥克風");
-    logDebug("麥克風失敗:"+err.message);
-    return;
-  }
-
-  const mimeType = getSupportedMimeType();
-  try {
-    mediaRecorder = mimeType 
-      ? new MediaRecorder(mediaStream, {mimeType}) 
-      : new MediaRecorder(mediaStream);
+    if(typeof firebase==="undefined") throw new Error("Firebase SDK 未載入");
+    if(!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+    db = firebase.database();
+    dbg("Firebase 已連接（Realtime Database）");
+    return true;
   }catch(e){
-    alert("此瀏覽器不支援錄音功能");
-    logDebug("MediaRecorder建立失敗: "+e);
-    mediaStream.getTracks().forEach(t=>t.stop());
-    return;
-  }
-
-  const btnSound = document.getElementById('btnRecSound');
-  const btnVic = document.getElementById('btnRecVictory');
-  btnSound.disabled = true;
-  btnVic.disabled = true;
-
-  mediaRecorder.ondataavailable = e=>{
-    if(e.data && e.data.size>0) recChunks.push(e.data);
-  };
-
-  mediaRecorder.onstop = async ()=>{
-    logDebug("錄音完畢，正在處理音訊...");
-    mediaStream.getTracks().forEach(t=>t.stop());
-    btnSound.disabled = false;
-    btnVic.disabled = false;
-
-    const actualMime = mediaRecorder.mimeType || mimeType || "audio/webm";
-    const audioBlob = new Blob(recChunks, {type: actualMime});
-    const b64 = await blobToBase64(audioBlob);
-    const blobUrl = URL.createObjectURL(audioBlob);
-
-    if(!localAudioCache[myName]) localAudioCache[myName] = {};
-    if(currentRecType === "sound"){
-      localAudioCache[myName].soundB64 = b64;
-      localAudioCache[myName].soundBlobUrl = blobUrl;
-    }else{
-      localAudioCache[myName].victoryB64 = b64;
-      localAudioCache[myName].victoryBlobUrl = blobUrl;
-    }
-    
-    if(playerRef){
-      await playerRef.update({
-        [currentRecType]: b64,
-        readySound: true
-      });
-      logDebug(currentRecType + " 音訊上傳Firebase完成");
-    }
-  };
-
-  mediaRecorder.start();
-  logDebug(`開始錄音 ${RECORD_SEC}秒 (格式: ${mediaRecorder.mimeType || '預設'})`);
-
-  recCountdownTimer = setInterval(()=>{
-    recCount -= 1;
-    logDebug(`錄音倒數: ${recCount}`);
-    if(recCount <= 0){
-      clearInterval(recCountdownTimer);
-      if(mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
-    }
-  }, 1000);
-}
-
-async function playLocalRecord(recType){
-  initAudioContext();
-  const cache = localAudioCache[myName];
-  if(!cache){ alert("尚未錄音"); return; }
-  const url = recType==='sound' ? cache.soundBlobUrl : cache.victoryBlobUrl;
-  if(!url){ alert("尚未錄音"); return; }
-  const audio = new Audio(url);
-  audio.play().catch(e => logDebug("播放失敗: " + e.message));
-  logDebug("播放本機錄音:"+recType);
-}
-
-async function playChorus(playerList){
-  initAudioContext();
-  const buffers = [];
-  for(const p of playerList){
-    if(!p.sound) continue;
-    try {
-      let blob;
-      if(localAudioCache[p.name] && localAudioCache[p.name].soundBlobUrl){
-        const resp = await fetch(localAudioCache[p.name].soundBlobUrl);
-        blob = await resp.blob();
-      }else{
-        blob = base64ToBlob(p.sound);
-      }
-      const arrayBuf = await blob.arrayBuffer();
-      const audioBuf = await audioCtx.decodeAudioData(arrayBuf);
-      buffers.push(audioBuf);
-    } catch (e) {
-      logDebug(`解碼 ${p.name} 音訊失敗: ${e.message}`);
-    }
-  }
-  if(buffers.length === 0) return;
-
-  // 計算這批存活玩家音訊中最長的一段時間，確保大合唱播完才進入下一步
-  let maxDuration = 0;
-  const playAt = audioCtx.currentTime + 0.05;
-  buffers.forEach(buf=>{
-    if(buf.duration > maxDuration) maxDuration = buf.duration;
-    const src = audioCtx.createBufferSource();
-    src.buffer = buf;
-    src.connect(audioCtx.destination);
-    src.start(playAt);
-  });
-  logDebug(`大合唱播放，共 ${buffers.length} 條存活玩家音訊同時疊加播出`);
-
-  // 等待大合唱播放完畢（上限 3.2 秒防卡死）
-  const waitMs = Math.min(Math.max(maxDuration * 1000, 1000), 3200);
-  await sleep(waitMs);
-}
-
-async function playWinnerVictory(winnerPlayer){
-  if(!winnerPlayer) return;
-  initAudioContext();
-  const cache = localAudioCache[winnerPlayer.name];
-  if(!cache || !cache.victoryBlobUrl){
-    logDebug("勝利者沒有錄製勝利宣言音訊");
-    return;
-  }
-  const audio = new Audio(cache.victoryBlobUrl);
-  try {
-    await audio.play();
-    logDebug("播放勝利者宣言");
-  } catch (e) {
-    logDebug("播放勝利宣言受阻(需使用者互動): " + e.message);
+    dbg("❌ Firebase 初始化失敗："+e.message);
+    return false;
   }
 }
-
-// =========== 第四頁出拳渲染 ===========
-function getPunchImgSrc(choice){
-  switch(choice){
-    case "paper": return "paper.jpg";
-    case "rock": return "rock.jpg";
-    case "scissors": return "scissors.jpg";
-    default: return "";
-  }
-}
-
-function getPunchName(choice){
-  switch(choice){
-    case "paper": return "包";
-    case "rock": return "揼";
-    case "scissors": return "剪";
-    default: return "未出拳";
-  }
-}
-
-async function renderPunchDisplay(roomData){
-  const container = document.getElementById("showPunch");
-  container.innerHTML = "";
-  const playersAll = Object.values(roomData.players || {});
-  // 只顯示本回合有出拳（未淘汰）的玩家
-  const playersHaveChoice = playersAll.filter(p => !p.eliminated && p.choice && p.choice !== "");
-
-  const mePlayer = playersHaveChoice.find(p => p.name === myName);
-  const otherPlayers = playersHaveChoice.filter(p => p.name !== myName);
-
-  // 1. 大合唱結束後，自己的出拳圖片立刻出現
-  if(mePlayer){
-    const divMe = document.createElement("div");
-    divMe.className = "punch-item";
-    divMe.innerHTML = `
-      <strong>${mePlayer.name} (自己)</strong> 出【${getPunchName(mePlayer.choice)}】
-      <img src="${getPunchImgSrc(mePlayer.choice)}" style="width:65px;height:65px;vertical-align:middle;margin-left:8px;border-radius:8px;">
-    `;
-    container.appendChild(divMe);
-    logDebug(`立刻顯示自己出拳: ${mePlayer.name}`);
-  }
-
-  // 2. 每隔 0.8s (800ms) 依序顯示其他存活玩家的名字 + 圖片
-  for(const p of otherPlayers){
-    await sleep(800);
-    const divOther = document.createElement("div");
-    divOther.className = "punch-item";
-    divOther.innerHTML = `
-      <strong>${p.name}</strong> 出【${getPunchName(p.choice)}】
-      <img src="${getPunchImgSrc(p.choice)}" style="width:65px;height:65px;vertical-align:middle;margin-left:8px;border-radius:8px;">
-    `;
-    container.appendChild(divOther);
-    logDebug(`延遲 0.8s 顯示玩家: ${p.name}`);
-  }
-}
-
-// =========== 多人包剪揼回合運算邏輯 (已修復) ===========
-function calcRoundLocal(roomData){
-  const playersRaw = Object.values(roomData.players || {});
-  const mode = roomData.mode || "oneRound";
-  const alivePlayers = playersRaw.filter(p => !p.eliminated && p.choice && p.choice !== "");
-
-  // 統計場上出現了哪幾種拳
-  const distinctChoices = [...new Set(alivePlayers.map(p => p.choice))];
-
-  // 只有1種拳(全同) 或 3種拳齊集(包剪揼都有) -> 全部打和
-  if(distinctChoices.length !== 2){
-    return {
-      winnerNames: [],
-      loserNames: [],
-      allDraw: true,
-      players: playersRaw
-    };
-  }
-
-  // 當場上剛好有 2 種拳時，判斷哪種拳勝出
-  const [c1, c2] = distinctChoices;
-  const winMap = { paper: "rock", rock: "scissors", scissors: "paper" };
-  const winningChoice = (winMap[c1] === c2) ? c1 : c2;
-
-  const winnerNames = alivePlayers
-    .filter(p => p.choice === winningChoice)
-    .map(p => p.name);
-
-  const loserNames = alivePlayers
-    .filter(p => p.choice !== winningChoice)
-    .map(p => p.name);
-
-  const newPlayers = playersRaw.map(p => {
-    const np = {...p};
-    if(p.eliminated) return np; // 已淘汰者維持原狀
-
-    if(winnerNames.includes(p.name)){
-      np.score = (np.score || 0) + 1;
-      np.consecWin = (np.consecWin || 0) + 1;
-    } else if(loserNames.includes(p.name)){
-      np.consecWin = 0;
-      // 只有在「大逃殺(oneRound)」模式下，輸家才會被淘汰
-      if(mode === "oneRound"){
-        np.eliminated = true;
-      }
-    }
-    return np;
-  });
-
-  return {
-    winnerNames,
-    loserNames,
-    allDraw: false,
-    players: newPlayers
-  };
-}
-
-function checkGameWinCondition(mode, playerArr){
-  const aliveArr = playerArr.filter(p => !p.eliminated);
-
-  switch(mode){
-    case "oneRound":
-      // 大逃殺模式：場上只剩最後 1 名存活者即為總冠軍
-      if(aliveArr.length === 1) return aliveArr[0].name;
-      break;
-    case "bestOf3":
-      // 先贏 2 鋪者勝 (若有同分則先達到者)
-      const w3 = aliveArr.find(p => (p.score || 0) >= 2);
-      if(w3) return w3.name;
-      break;
-    case "bestOf5":
-      // 先贏 3 鋪者勝
-      const w5 = aliveArr.find(p => (p.score || 0) >= 3);
-      if(w5) return w5.name;
-      break;
-    case "consec2":
-      // 連贏 2 鋪者勝
-      const wc = aliveArr.find(p => (p.consecWin || 0) >= 2);
-      if(wc) return wc.name;
-      break;
-  }
-  return null;
-}
-
-async function runCountdown(){
-  let cd = 3;
-  const el = document.getElementById('countDownText');
-  el.innerText = cd;
-  return new Promise(res=>{
-    const t = setInterval(()=>{
-      cd--;
-      el.innerText = cd > 0 ? cd : 0;
-      if(cd <= 0){
-        clearInterval(t);
-        res();
-      }
-    }, 1000);
+function loadScript(src){
+  return new Promise(function(resolve,reject){
+    var sc=document.createElement("script"); sc.src=src;
+    sc.onload=resolve; sc.onerror=function(){reject(new Error("載入失敗："+src));};
+    document.head.appendChild(sc);
   });
 }
-
-async function runRoundProcess(roomSnapshotData){
-  isProcessingRound = true;
-  const currentRound = roomSnapshotData.round || 1;
-  lastProcessedRound = currentRound;
-
-  logDebug(`==== 進入第四頁：開始處理第 ${currentRound} 回合 ====`);
-  
-  // 先清空第四頁兩個視窗的舊內容與重置倒數顯示
-  document.getElementById("showPunch").innerHTML = "<div style='color:#ffd54f;'>🎵 正在播放存活玩家大合唱...</div>";
-  document.getElementById("showElim").innerHTML = "<div style='color:#aaa;'>等待揭曉出拳結果...</div>";
-  document.getElementById("countDownText").innerText = "3";
-  
-  // 切換至第四頁 (使用 background04.jpg)
-  showPage("page4");
-
-  // 步驟 1：只篩選「未淘汰 (!x.eliminated)」且有錄音的玩家，同時疊加播放大合唱
-  const alivePlayersWithSound = Object.values(roomSnapshotData.players || {})
-    .filter(x => !x.eliminated && x.sound);
-  await playChorus(alivePlayersWithSound);
-
-  // 步驟 2：大合唱播放完畢後，立刻顯示自己出拳，再每隔 0.8s 依序顯示其他存活玩家
-  await renderPunchDisplay(roomSnapshotData);
-
-  // 步驟 3：在第二個視窗顯示本回合晉級與淘汰名單
-  const roundResult = calcRoundLocal(roomSnapshotData);
-  const elimDiv = document.getElementById("showElim");
-  
-  if(roundResult.allDraw){
-    elimDiv.innerHTML = `<div style="color:#ffd54f;">🤝 本回合打和！全員進入下一輪比賽...</div>`;
-  } else {
-    const isElimMode = (roomSnapshotData.mode === "oneRound");
-    elimDiv.innerHTML = `
-      <div style="color:#00e676;">🏆 進入下一輪比賽：<strong>${roundResult.winnerNames.join(", ")}</strong></div>
-      <div style="color:#ff5252;">${isElimMode ? "❌ 本回合被淘汰" : "💔 本回合落敗"}：<strong>${roundResult.loserNames.join(", ") || "無"}</strong></div>
-    `;
-  }
-
-  // 步驟 4：3 秒倒數數字顯示
-  await runCountdown();
-
-  // 步驟 5：統一由「房主 (Host)」將新狀態寫回 Firebase，觸發全員進入下一輪(Page 3)或最終勝利(Page 5)
-  if(isHost){
-    const finalWinnerName = checkGameWinCondition(roomSnapshotData.mode, roundResult.players);
-    const updatePayload = {};
-
-    roundResult.players.forEach(p => {
-      // 將出拳重設為空字串 "" (避免使用 null 導致 Firebase 刪除欄位)
-      p.choice = "";
-      updatePayload[`players/${p.name}`] = p;
-    });
-
-    if(finalWinnerName){
-      updatePayload["gameState"] = "finished";
-      updatePayload["winner"] = finalWinnerName;
-      logDebug("房主判定遊戲結束，總勝利者：" + finalWinnerName);
-    } else {
-      updatePayload["round"] = currentRound + 1;
-      logDebug("房主推進至第 " + (currentRound + 1) + " 回合");
-    }
-
-    await roomRef.update(updatePayload);
-  }
-
-  // 解除本機狀態鎖，等待 Firebase 狀態推進到下一回合或結束畫面
-  isProcessingRound = false;
+function fbErr(e, where){
+  var m = (e && e.message) || String(e);
+  dbg("❌ "+where+" 失敗："+m);
+  if(/permission|PERMISSION_DENIED/i.test(m))
+    return "Firebase 唔畀寫入（permission denied）。請去 Firebase Console → Realtime Database → Rules，檢查係咪容許讀寫。";
+  if(/network|offline|unavailable/i.test(m)) return "網絡好似斷咗，請檢查連線再試。";
+  return "出咗問題："+m;
 }
+function roomRef(code){ return db.ref("rooms/"+code); }
 
-// =========== Firebase 事件綁定 ===========
-document.getElementById('btnCreateRoom').onclick = async ()=>{
-  try {
-    logDebug("👉 點擊了【開新房間】...");
-    myName = sanitizeName(document.getElementById('myName').value);
-    if(!myName){ logDebug("⚠️ 名字為空"); return; }
-    
-    roomId = genRoomId();
-    isHost = true;
-    roomRef = db.ref(`rooms/${roomId}`);
-    
-    logDebug("⏳ 正在寫入房間資料至 Firebase (" + roomId + ")...");
-    // 若房主意外斷線，自動清理房間避免殘留垃圾資料
-    roomRef.onDisconnect().remove();
-
-    await roomRef.set({
-      host: myName,
-      gameState: "waiting",
-      mode: "oneRound",
-      round: 1,
-      winner: "",
-      players: {}
-    });
-
-    playerRef = roomRef.child(`players/${myName}`);
-    await playerRef.set({
-      name: myName,
-      readySound: false,
-      choice: "",
-      eliminated: false,
-      score: 0,
-      consecWin: 0
-    });
-
-    logDebug("✅ 建立房間成功: " + roomId);
-    enterRoomUI();
-  } catch (err) {
-    logDebug("❌ 開房失敗: " + err.message);
-  }
+/* ============ 本機狀態 ============ */
+var S = {
+  code:null, myId:null, myName:null, room:null,
+  page:1, revealKey:null, champPlayedKey:null,
+  advancing:false, finishing:false, recording:null,
+  localAudio:{choice:null, win:null}, uploadedAudio:{choice:false, win:false}, readyLogged:false
 };
-
-document.getElementById('btnJoinRoom').onclick = async ()=>{
-  try {
-    logDebug("👉 點擊了【進房間】...");
-    myName = sanitizeName(document.getElementById('myName').value);
-    roomId = document.getElementById('roomIdJoin').value.trim();
-    if(!myName || roomId.length !== 4){ logDebug("⚠️ 請輸入有效名字及4位房號"); return; }
-
-    isHost = false;
-    roomRef = db.ref(`rooms/${roomId}`);
-    const snap = await roomRef.once('value');
-    if(!snap.exists()){ logDebug("⚠️ 房間不存在或已關閉"); return; }
-
-    const roomData = snap.val();
-    if(roomData.gameState !== "waiting"){ logDebug("⚠️ 遊戲已經開始，無法中途加入"); return; }
-
-    const pl = roomData.players || {};
-    if(Object.keys(pl).length >= 8){ logDebug("⚠️ 房間已滿 (最多8人)"); return; }
-    if(pl[myName]){ logDebug("⚠️ 房間內已有相同名字的玩家"); return; }
-
-    playerRef = roomRef.child(`players/${myName}`);
-    await playerRef.set({
-      name: myName,
-      readySound: false,
-      choice: "",
-      eliminated: false,
-      score: 0,
-      consecWin: 0
-    });
-
-    logDebug("✅ " + myName + " 進房成功: " + roomId);
-    enterRoomUI();
-  } catch (err) {
-    logDebug("❌ 進房失敗: " + err.message);
-  }
-};
-
-function enterRoomUI(){
-  isProcessingRound = false;
-  lastProcessedRound = -1;
-  victoryPlayed = false;
-  document.getElementById('showRoomId').innerText = roomId;
-  document.getElementById('hostControls').style.display = isHost ? "block" : "none";
-  showPage('page2');
-  listenRoom();
+function saveSession(){
+  try{ sessionStorage.setItem("bao_session", JSON.stringify({code:S.code,myId:S.myId,myName:S.myName})); }catch(e){}
 }
+function clearSession(){
+  try{ sessionStorage.removeItem("bao_session"); }catch(e){}
+  S.code=null; S.myId=null; S.room=null; S.revealKey=null; S.champPlayedKey=null;
+  S.localAudio={choice:null,win:null}; S.uploadedAudio={choice:false,win:false}; S.readyLogged=false;
+}
+function newId(){ return "p"+Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
+function isHost(){ return S.room && S.room.hostId===S.myId; }
+function playersList(room){
+  var p = (room && room.players) || {};
+  return Object.keys(p).map(function(id){ var o=p[id]||{}; o.id=id; return o; })
+    .sort(function(a,b){ return (a.joinedAt||0)-(b.joinedAt||0); });
+}
+function aliveIds(room){
+  var a=(room&&room.alive)||{};
+  return playersList(room).filter(function(p){return a[p.id];}).map(function(p){return p.id;});
+}
+function nameOf(room,id){
+  var p=room&&room.players&&room.players[id];
+  return p?p.name:"（已離開）";
+}
+function showPage(n){
+  if(S.page!==n) dbg("去第 "+n+" 頁");
+  S.page=n;
+  for(var i=1;i<=5;i++) $("page"+i).classList.toggle("active", i===n);
+  var bg=$("bgImg");
+  if(bg.dataset.cur!==BG[n]){ bg.dataset.cur=BG[n]; bg.dataset.fb=0; bg.onerror=function(){imgFallback(bg);}; bg.src=BG[n]; }
+  window.scrollTo(0,0);
+}
+function setMsg(id,text,cls){ var el=$(id); el.textContent=text||""; el.className="msg "+(cls||""); }
 
-function listenRoom(){
-  roomRef.off(); // 確保不重複綁定監聽器
-  roomRef.on('value', snap => {
-    const d = snap.val();
-    if(!d){
-      // 房間被房主刪除
-      alert("房間已關閉，將返回大廳");
-      resetLocalState();
-      showPage("page1");
+/* ============ 開房 / 入房 ============ */
+function validName(){
+  var n = $("nameInput").value.trim();
+  if(!n){ setMsg("msg1","請先輸入你嘅名字。","err"); $("nameInput").focus(); return null; }
+  if(n.length>12) n=n.slice(0,12);
+  return n;
+}
+function subscribe(code){
+  roomRef(code).off();
+  roomRef(code).on("value", function(snap){
+    var room = snap.val();
+    if(!room){
+      if(S.code===code && S.page>1){
+        dbg("房間 "+code+" 已被清除，返去第一頁");
+        cleanupLocal("房間已經結束／被清除，多謝參與！");
+      }
       return;
     }
-
-    renderRoomLog(d);
-
-    // 同步快取所有玩家的音訊
-    const ps = d.players || {};
-    Object.values(ps).forEach(p => {
-      if(p.sound){
-        if(!localAudioCache[p.name]) localAudioCache[p.name] = {};
-        if(localAudioCache[p.name].soundB64 !== p.sound){
-          localAudioCache[p.name].soundB64 = p.sound;
-          const bl = base64ToBlob(p.sound);
-          localAudioCache[p.name].soundBlobUrl = URL.createObjectURL(bl);
-        }
-      }
-      if(p.victory){
-        if(!localAudioCache[p.name]) localAudioCache[p.name] = {};
-        if(localAudioCache[p.name].victoryB64 !== p.victory){
-          localAudioCache[p.name].victoryB64 = p.victory;
-          const bl = base64ToBlob(p.victory);
-          localAudioCache[p.name].victoryBlobUrl = URL.createObjectURL(bl);
-        }
-      }
-    });
-
-    // 狀態機分流
-    if(d.gameState === "playing"){
-      // 如果正在播放本回合動畫結算中，忽略中途的資料庫變動
-      if(isProcessingRound) return;
-
-      const currentRound = d.round || 1;
-      const aliveList = Object.values(ps).filter(pl => !pl.eliminated);
-      // 檢查所有存活者是否都已出拳 (choice 為非空字串)
-      const allHasChoice = aliveList.length > 0 && aliveList.every(pl => pl.choice && pl.choice !== "");
-
-      if(allHasChoice && lastProcessedRound !== currentRound){
-        runRoundProcess(d);
-      } else if(!allHasChoice) {
-        // 尚有人未出拳，顯示 Page 3 出拳畫面
-        showPage("page3");
-        renderScore(d);
-        updateChoiceButtonsUI(ps[myName]);
-      }
-    } else if(d.gameState === "finished"){
-      showPage("page5");
-      const winName = d.winner || "無";
-      document.getElementById("winnerName").innerText = winName;
-      if(!victoryPlayed && ps[winName]){
-        victoryPlayed = true;
-        playWinnerVictory(ps[winName]);
+    S.room = room;
+    render(room);
+  }, function(e){ dbg("❌ 監聽房間失敗："+e.message); setMsg("msg1",fbErr(e,"連接房間"),"err"); });
+  var meRef = roomRef(code).child("players/"+S.myId);
+  meRef.child("online").onDisconnect().set(false);
+  meRef.child("online").set(true).catch(function(e){ dbg("設定 online 失敗："+e.message); });
+}
+function enterRoom(code, myId, name){
+  S.code=code; S.myId=myId; S.myName=name; saveSession();
+  dbg("進入房間 "+code+"，我係 "+name+"（"+myId+"）");
+  subscribe(code);
+}
+function cancelPresence(){
+  /* 取消 onDisconnect，否則刪房之後斷線會寫返 online 入去，留低殘餘資料 */
+  if(S.code&&S.myId&&db){
+    try{ roomRef(S.code).child("players/"+S.myId+"/online").onDisconnect().cancel(); }catch(e){}
+  }
+}
+function cleanupLocal(message){
+  cancelPresence();
+  if(S.code) roomRef(S.code).off();
+  clearSession();
+  showPage(1);
+  if(message) setMsg("msg1",message,"ok");
+}
+$("createBtn").onclick = function(){
+  if(!db){ setMsg("msg1","Firebase 未連接到，請重新整理頁面再試。","err"); return; }
+  var name = validName(); if(!name) return;
+  var btn=this; btn.disabled=true; setMsg("msg1","開緊房間…");
+  var myId = newId(), tries=0;
+  (function attempt(){
+    tries++;
+    var code = String(Math.floor(1000+Math.random()*9000));
+    var now = Date.now();
+    var room = {
+      hostId:myId, status:"lobby", mode:"single",
+      setNumber:1, roundNumber:1, createdAt:now,
+      alive:{}, wins:{}, streakId:null, streakCount:0,
+      history:{}, choices:{}, nextReady:{}, finishReady:{}, championId:null,
+      players:{}, logs:{}
+    };
+    room.players[myId]={name:name,joinedAt:now,online:true,ready:false,audioChoice:null,audioWin:null};
+    room.logs["l"+now]={text:name+" 進入房間",kind:"join",at:now};
+    roomRef(code).transaction(function(cur){ return cur===null?room:undefined; })
+    .then(function(res){
+      if(res.committed){
+        btn.disabled=false; setMsg("msg1","");
+        dbg("開房成功，房號 "+code);
+        enterRoom(code,myId,name);
+      }else if(tries<20){ dbg("房號 "+code+" 已有人用，換過第二個"); attempt(); }
+      else{ btn.disabled=false; setMsg("msg1","開唔到房，請再試一次。","err"); }
+    }).catch(function(e){ btn.disabled=false; setMsg("msg1",fbErr(e,"開房"),"err"); });
+  })();
+};
+$("joinBtn").onclick = function(){
+  if(!db){ setMsg("msg1","Firebase 未連接到，請重新整理頁面再試。","err"); return; }
+  var name = validName(); if(!name) return;
+  var code = $("codeInput").value.trim();
+  if(!/^\d{4}$/.test(code)){ setMsg("msg1","請輸入四位數字房間號碼。","err"); $("codeInput").focus(); return; }
+  var btn=this; btn.disabled=true; setMsg("msg1","入緊房間 "+code+" …");
+  var myId=newId(), now=Date.now(), failReason=null;
+  roomRef(code).transaction(function(room){
+    if(room===null){ failReason="搵唔到房間 "+code+"，請檢查號碼啱唔啱。"; return; }
+    if(room.status!=="lobby"){ failReason="呢間房已經開始咗遊戲，入唔到啦。"; return; }
+    var ps=room.players||{}, ids=Object.keys(ps);
+    if(ids.length>=8){ failReason="呢間房已經滿咗（上限 8 人）。"; return; }
+    for(var i=0;i<ids.length;i++){
+      if(String(ps[ids[i]].name||"").trim().toLowerCase()===name.toLowerCase()){
+        failReason="房入面已經有人叫「"+name+"」，請改個名再入。"; return;
       }
     }
+    room.players=ps;
+    room.players[myId]={name:name,joinedAt:now,online:true,ready:false,audioChoice:null,audioWin:null};
+    room.logs=room.logs||{};
+    room.logs["l"+now+"_"+myId]={text:name+" 進入房間",kind:"join",at:now};
+    return room;
+  }).then(function(res){
+    btn.disabled=false;
+    if(res.committed){ setMsg("msg1",""); dbg("成功加入房間 "+code); enterRoom(code,myId,name); }
+    else{ dbg("入房被拒："+failReason); setMsg("msg1",failReason||"入唔到房，請再試。","err"); }
+  }).catch(function(e){ btn.disabled=false; setMsg("msg1",fbErr(e,"入房"),"err"); });
+};
+$("leaveBtn").onclick = function(){
+  if(!S.code) return;
+  var code=S.code;
+  dbg("我離開房間 "+code+(isHost()?"（房主離開，成間房清除）":""));
+  cancelPresence();
+  roomRef(code).off();
+  var p = isHost() ? roomRef(code).remove()
+                   : roomRef(code).child("players/"+S.myId).remove();
+  p.catch(function(e){ dbg("離開房間寫入失敗："+e.message); });
+  clearSession(); showPage(1); setMsg("msg1","你已離開房間。","ok");
+};
+function forceClear(){
+  if(!S.code||!isHost()) return;
+  var code=S.code;
+  dbg("房主強制清除房間 "+code);
+  cancelPresence();
+  roomRef(code).remove()
+    .then(function(){ cleanupLocal("房間已清除，Firebase 冇資料殘留。"); })
+    .catch(function(e){ dbg(fbErr(e,"清除房間")); });
+}
+$("forceClearBtn2").onclick=forceClear;
+$("forceClearBtn5").onclick=forceClear;
+
+/* ============ 錄音（強制 3 秒 → 16kHz mono WAV base64） ============ */
+var audioCtx=null;
+function getCtx(){
+  if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+  if(audioCtx.state==="suspended") audioCtx.resume();
+  return audioCtx;
+}
+document.addEventListener("pointerdown",function(){ if(audioCtx&&audioCtx.state==="suspended") audioCtx.resume(); },true);
+
+function blobToWavBase64(blob){
+  return blob.arrayBuffer().then(function(buf){
+    return getCtx().decodeAudioData(buf);
+  }).then(function(decoded){
+    var rate=16000, len=rate*3;
+    var off=new OfflineAudioContext(1,len,rate);
+    var src=off.createBufferSource(); src.buffer=decoded; src.connect(off.destination); src.start(0);
+    return off.startRendering();
+  }).then(function(rendered){
+    var samples=rendered.getChannelData(0);
+    var buf=new ArrayBuffer(44+samples.length*2), v=new DataView(buf);
+    function wstr(off,s){ for(var i=0;i<s.length;i++) v.setUint8(off+i,s.charCodeAt(i)); }
+    wstr(0,"RIFF"); v.setUint32(4,36+samples.length*2,true); wstr(8,"WAVEfmt ");
+    v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+    v.setUint32(24,16000,true); v.setUint32(28,32000,true);
+    v.setUint16(32,2,true); v.setUint16(34,16,true);
+    wstr(36,"data"); v.setUint32(40,samples.length*2,true);
+    for(var i=0;i<samples.length;i++){
+      var s=Math.max(-1,Math.min(1,samples[i]));
+      v.setInt16(44+i*2, s<0?s*0x8000:s*0x7FFF, true);
+    }
+    var bytes=new Uint8Array(buf), bin="";
+    for(var j=0;j<bytes.length;j+=0x8000)
+      bin+=String.fromCharCode.apply(null,bytes.subarray(j,j+0x8000));
+    return "data:audio/wav;base64,"+btoa(bin);
   });
 }
-
-function updateChoiceButtonsUI(me){
-  const actionArea = document.getElementById('actionArea');
-  const specMsg = document.getElementById('spectatorMsg');
-  const btns = document.querySelectorAll('.choice-btn');
-
-  if(!me || me.eliminated){
-    actionArea.style.display = "none";
-    specMsg.style.display = "block";
-    return;
+function record(kind){ /* kind: choice | win */
+  if(S.recording) return;
+  var btn=$(kind==="choice"?"recChoiceBtn":"recWinBtn");
+  var orig=btn.textContent;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==="undefined"){
+    setMsg("msg2","呢部機／瀏覽器唔支援錄音，請用 Chrome 或 Safari 最新版再試。","err");
+    dbg("❌ 唔支援 MediaRecorder"); return;
   }
-
-  actionArea.style.display = "block";
-  specMsg.style.display = "none";
-  myChoice = me.choice || "";
-
-  btns.forEach(btn => {
-    const val = btn.dataset.val;
-    btn.classList.toggle('selected', val === myChoice);
-    // 一旦出拳後即鎖定按鈕，防止反悔或重複點擊
-    btn.disabled = (myChoice !== "");
+  btn.disabled=true; btn.textContent="🎙️ 準備緊…";
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
+    var chunks=[], rec;
+    try{ rec=new MediaRecorder(stream); }
+    catch(e){ rec=new MediaRecorder(stream,{mimeType:"audio/mp4"}); }
+    S.recording=kind;
+    rec.ondataavailable=function(e){ if(e.data&&e.data.size) chunks.push(e.data); };
+    rec.onstop=function(){
+      stream.getTracks().forEach(function(t){t.stop();});
+      S.recording=null; btn.disabled=false; btn.textContent=orig;
+      var blob=new Blob(chunks,{type:rec.mimeType||"audio/webm"});
+      dbg("錄音完成（"+kind+"，"+Math.round(blob.size/1024)+"KB），轉緊 WAV…");
+      blobToWavBase64(blob).then(function(dataUrl){
+        S.localAudio[kind]=dataUrl;
+        uploadAudio(kind,dataUrl);
+      }).catch(function(e){
+        dbg("❌ 音訊轉換失敗："+e.message);
+        setMsg("msg2","錄音處理失敗，請再錄一次。","err");
+      });
+    };
+    rec.start();
+    var remain=3;
+    btn.textContent="🔴 錄緊… "+remain;
+    dbg("開始錄音（"+kind+"），強制 3 秒");
+    var iv=setInterval(function(){
+      remain--;
+      if(remain>0) btn.textContent="🔴 錄緊… "+remain;
+      else{ clearInterval(iv); btn.textContent="⏳ 處理緊…"; if(rec.state!=="inactive") rec.stop(); }
+    },1000);
+  }).catch(function(e){
+    btn.disabled=false; btn.textContent=orig;
+    dbg("❌ 攞唔到咪高峰權限："+e.name+" "+e.message);
+    setMsg("msg2","攞唔到咪高峰權限。請喺瀏覽器設定容許呢個網站用咪高峰，再撳錄音。","err");
   });
-
-  document.getElementById('choicePrompt').innerText = myChoice 
-    ? `✅ 你已出【${getPunchName(myChoice)}】，等待其他玩家...` 
-    : "請選擇你要出的拳：";
 }
-
-function renderRoomLog(roomData){
-  const logDiv = document.getElementById('roomLog');
-  logDiv.innerHTML = "<h4>房間玩家列表：</h4>";
-  const ps = roomData.players || {};
-  Object.values(ps).forEach(p => {
-    const div = document.createElement('div');
-    div.style.padding = "4px 0";
-    const hostTag = (p.name === roomData.host) ? "👑 " : "";
-    div.innerText = `${hostTag}${p.name} ${p.readySound ? "✅已錄音" : "⏳未錄音"}`;
-    logDiv.appendChild(div);
-  });
+function uploadAudio(kind,dataUrl){
+  if(!S.code) return;
+  var field = kind==="choice"?"audioChoice":"audioWin";
+  var upd={}; upd[field]=dataUrl;
+  roomRef(S.code).child("players/"+S.myId).update(upd).then(function(){
+    /* 記低邊段已經成功上傳，唔好靠 S.room 快照判斷：
+       快手錄晒兩段時，第一段可能未同步返嚟，快照會誤判未齊，
+       令玩家永遠變唔到「已準備」。 */
+    S.uploadedAudio[kind]=true;
+    dbg("已上傳"+(kind==="choice"?"「包剪揼」聲":"勝利宣言")+"（約 "+Math.round(dataUrl.length/1024)+"KB）");
+    setMsg("msg2","錄好兼上傳咗，撳「試聽」聽下，唔滿意可以重錄。","ok");
+    var me = S.room&&S.room.players&&S.room.players[S.myId];
+    var bothUploaded = S.uploadedAudio.choice && S.uploadedAudio.win;
+    var bothInRoom = !!((kind==="choice"?dataUrl:(me&&me.audioChoice)) &&
+                        (kind==="win"?dataUrl:(me&&me.audioWin)));
+    if((bothUploaded||bothInRoom) && !S.readyLogged && !(me&&me.ready)){
+      S.readyLogged=true;
+      roomRef(S.code).child("players/"+S.myId).update({ready:true}).then(function(){
+        var now=Date.now();
+        roomRef(S.code).child("logs/l"+now+"_"+S.myId)
+          .set({text:S.myName+" 已準備",kind:"ready",at:now})
+          .catch(function(e){ dbg("寫入已準備訊息失敗："+e.message); });
+        dbg("兩段錄音齊晒，我已準備");
+      }).catch(function(e){
+        S.readyLogged=false;
+        dbg("❌ 設定已準備失敗："+e.message);
+      });
+    }
+  }).catch(function(e){ setMsg("msg2",fbErr(e,"上傳錄音"),"err"); });
 }
-
-document.getElementById('btnStartGame').onclick = async ()=>{
-  if(!isHost) return;
-  const snap = await roomRef.once('value');
-  const d = snap.val();
-  const playerCount = Object.keys(d.players || {}).length;
-  if(playerCount < 2){
-    alert("至少需要 2 位玩家才能開始遊戲！");
-    return;
-  }
-
-  const sel = document.getElementById('gameModeSel').value;
-  await roomRef.update({
-    gameState: "playing",
-    mode: sel,
-    round: 1,
-    winner: ""
-  });
-  logDebug("房主啟動遊戲，模式=" + sel);
+function playDataUrl(dataUrl,label){
+  if(!dataUrl){ dbg("冇音訊可以播（"+label+"）"); return; }
+  getCtx();
+  var a=new Audio(dataUrl);
+  a.play().then(function(){ dbg("播放："+label); })
+   .catch(function(e){ dbg("❌ 播放失敗（"+label+"）："+e.message); });
+}
+$("recChoiceBtn").onclick=function(){ record("choice"); };
+$("recWinBtn").onclick=function(){ record("win"); };
+$("playChoiceBtn").onclick=function(){
+  var me=S.room&&S.room.players&&S.room.players[S.myId];
+  playDataUrl(S.localAudio.choice||(me&&me.audioChoice),"試聽包剪揼聲");
+};
+$("playWinBtn").onclick=function(){
+  var me=S.room&&S.room.players&&S.room.players[S.myId];
+  playDataUrl(S.localAudio.win||(me&&me.audioWin),"試聽勝利宣言");
 };
 
-document.querySelectorAll('.choice-btn').forEach(btn => {
-  btn.onclick = async function(){
-    if(this.disabled || myChoice !== "") return;
-    initAudioContext(); // 趁使用者點擊按鈕時解鎖手機音訊播放權限
-    const val = this.dataset.val;
-    myChoice = val;
-    
-    // 立即鎖定 UI 防止連點
-    document.querySelectorAll('.choice-btn').forEach(b => b.disabled = true);
-    this.classList.add('selected');
+/* ============ 遊戲運算（每部手機用同一份資料，計出同一個結果） ============ */
+function computeResult(room){
+  var alive=aliveIds(room), choices=room.choices||{};
+  var chosen=alive.filter(function(id){return choices[id]&&MOVE[choices[id]];});
+  if(!alive.length||chosen.length<alive.length) return null;
+  var types={}; alive.forEach(function(id){ types[choices[id]]=true; });
+  var typeList=Object.keys(types), survivors, eliminated, draw=false, winType=null;
+  if(typeList.length!==2){ draw=true; survivors=alive.slice(); eliminated=[]; }
+  else{
+    winType = MOVE[typeList[0]].beats===typeList[1]?typeList[0]:typeList[1];
+    survivors=alive.filter(function(id){return choices[id]===winType;});
+    eliminated=alive.filter(function(id){return choices[id]!==winType;});
+  }
+  var setWinner = (!draw&&survivors.length===1)?survivors[0]:null;
+  var champion=null;
+  if(setWinner){
+    var wins=Object.assign({},room.wins||{});
+    wins[setWinner]=(wins[setWinner]||0)+1;
+    var streak = room.streakId===setWinner?(room.streakCount||0)+1:1;
+    if(room.mode==="single") champion=setWinner;
+    else if(room.mode==="win2"&&wins[setWinner]>=2) champion=setWinner;
+    else if(room.mode==="win3"&&wins[setWinner]>=3) champion=setWinner;
+    else if(room.mode==="streak2"&&streak>=2) champion=setWinner;
+  }
+  return {alive:alive,choices:choices,draw:draw,winType:winType,
+          survivors:survivors,eliminated:eliminated,setWinner:setWinner,champion:champion};
+}
+function historyText(room,res){
+  var head="第 "+room.setNumber+" 鋪 · 第 "+room.roundNumber+" 回合：";
+  var moves=res.alive.map(function(id){return nameOf(room,id)+" 出"+MOVE[res.choices[id]].label;}).join("、");
+  if(res.draw) return head+moves+" → 打和，冇人淘汰，再嚟過";
+  var out=res.eliminated.map(function(id){return nameOf(room,id);}).join("、");
+  var s=head+moves+" → "+out+" 被淘汰";
+  if(res.setWinner) s+="，"+nameOf(room,res.setWinner)+" 贏咗呢鋪";
+  return s;
+}
+/* 只有房主寫入狀態轉換，避免幾部機同時寫撞車 */
+function hostAdvance(force){
+  var room=S.room;
+  if(!room||!isHost()||S.advancing) return;
+  var res=computeResult(room); if(!res) return;
+  var all=playersList(room);
+  var nextReady=room.nextReady||{};
+  if(!force && !all.every(function(p){return nextReady[p.id];})) return;
+  S.advancing=true;
+  var upd={choices:null,nextReady:null};
+  upd["history/h"+room.setNumber+"_"+room.roundNumber]=
+    {set:room.setNumber,round:room.roundNumber,text:historyText(room,res),at:Date.now()};
+  if(res.setWinner){
+    var wins=Object.assign({},room.wins||{});
+    wins[res.setWinner]=(wins[res.setWinner]||0)+1;
+    upd.wins=wins;
+    upd.streakId=res.setWinner;
+    upd.streakCount=room.streakId===res.setWinner?(room.streakCount||0)+1:1;
+    if(res.champion){
+      upd.status="finished"; upd.championId=res.champion; upd.finishReady=null;
+      dbg("房主寫入：冠軍係 "+nameOf(room,res.champion));
+    }else{
+      upd.setNumber=room.setNumber+1; upd.roundNumber=1;
+      var aliveAll={}; all.forEach(function(p){aliveAll[p.id]=true;});
+      upd.alive=aliveAll;
+      dbg("房主寫入："+nameOf(room,res.setWinner)+" 贏鋪，全員復活開第 "+upd.setNumber+" 鋪");
+    }
+  }else{
+    var aliveNext={}; res.survivors.forEach(function(id){aliveNext[id]=true;});
+    upd.alive=aliveNext; upd.roundNumber=room.roundNumber+1;
+    dbg("房主寫入："+(res.draw?"打和":"淘汰 "+res.eliminated.length+" 人")+"，去第 "+upd.roundNumber+" 回合");
+  }
+  roomRef(S.code).update(upd)
+    .catch(function(e){ dbg(fbErr(e,"推進遊戲")); })
+    .then(function(){ S.advancing=false; });
+}
+function hostFinishIfReady(force){
+  var room=S.room;
+  if(!room||!isHost()||S.finishing) return;
+  var fr=room.finishReady||{};
+  if(!force && !playersList(room).every(function(p){return fr[p.id];})) return;
+  S.finishing=true;
+  dbg("全員撳咗完成，房主刪除成間房，Firebase 唔留資料");
+  cancelPresence();
+  roomRef(S.code).remove()
+    .then(function(){ S.finishing=false; cleanupLocal("遊戲完結，房間資料已清除晒。多謝參與！"); })
+    .catch(function(e){ S.finishing=false; dbg(fbErr(e,"清除房間")); });
+}
 
-    await playerRef.update({ choice: val });
-    logDebug(myName + " 出拳: " + val);
+/* ============ 大合唱（全部存活玩家把聲同時播） ============ */
+var bufferCache={};
+function decodeClip(dataUrl){
+  var key=dataUrl.length+":"+dataUrl.slice(-32);
+  if(bufferCache[key]) return Promise.resolve(bufferCache[key]);
+  var b64=dataUrl.split(",")[1]||"";
+  var bin=atob(b64), bytes=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  return getCtx().decodeAudioData(bytes.buffer).then(function(buf){
+    bufferCache[key]=buf; return buf;
+  });
+}
+function playChorus(){
+  /* 回傳 Promise：大合唱播完先 resolve，冇聲／解碼失敗就即刻 resolve，
+     等揭曉唔會因為音訊問題卡住。 */
+  var room=S.room; if(!room) return Promise.resolve();
+  var ids=aliveIds(room);
+  var clips=ids.map(function(id){
+    var p=room.players[id];
+    return {id:id,name:p.name,audio:p.audioChoice};
+  }).filter(function(c){return c.audio;});
+  if(!clips.length){ dbg("冇存活玩家嘅音訊可以播"); return Promise.resolve(); }
+  var ctx=getCtx();
+  return Promise.all(clips.map(function(c){
+    return decodeClip(c.audio).catch(function(e){ dbg("❌ 解碼 "+c.name+" 把聲失敗："+e.message); return null; });
+  })).then(function(buffers){
+    var startAt=ctx.currentTime+0.06, played=0, maxDur=0;
+    buffers.forEach(function(buf){
+      if(!buf) return;
+      if(buf.duration>maxDur) maxDur=buf.duration;
+      var src=ctx.createBufferSource(); src.buffer=buf;
+      var gain=ctx.createGain(); gain.gain.value=1/Math.sqrt(clips.length);
+      src.connect(gain); gain.connect(ctx.destination);
+      src.start(startAt); played++;
+    });
+    dbg("🎵 大合唱："+played+" 把聲同時播放（"+clips.map(function(c){return c.name;}).join("、")+"）");
+    if(ctx.state!=="running") dbg("⚠️ 音訊被瀏覽器暫停，請撳「再播一次大合唱」");
+    if(!played) return;
+    var waitMs=Math.max(0,(startAt+maxDur-ctx.currentTime)*1000);
+    return new Promise(function(resolve){ setTimeout(resolve,waitMs); });
+  });
+}
+$("chorusBtn").onclick=playChorus;
+$("playChampBtn").onclick=function(){
+  var room=S.room; if(!room||!room.championId) return;
+  var champ=room.players[room.championId];
+  playDataUrl(champ&&champ.audioWin,"冠軍勝利宣言");
+};
+
+/* ============ 按鈕動作 ============ */
+document.querySelectorAll(".choice").forEach(function(btn){
+  btn.onclick=function(){
+    if(!S.code||!S.room) return;
+    var move=btn.dataset.move;
+    getCtx();
+    roomRef(S.code).child("choices/"+S.myId).set(move)
+      .then(function(){ dbg("我出咗："+MOVE[move].label); })
+      .catch(function(e){ dbg(fbErr(e,"出拳")); });
   };
 });
-
-function renderScore(roomData){
-  document.getElementById('curModeText').innerText = `${MODE_NAMES[roomData.mode] || roomData.mode} (第 ${roomData.round || 1} 回合)`;
-  const sb = document.getElementById('scoreBox');
-  sb.innerHTML = "<h4>📊 即時戰況</h4>";
-  Object.values(roomData.players || {}).forEach(p => {
-    const statusHtml = p.eliminated 
-      ? `<span class="status-badge badge-elim">已淘汰</span>` 
-      : (p.choice ? `<span class="status-badge badge-alive">已出拳</span>` : `<span style="color:#aaa;font-size:0.85rem;">思考中...</span>`);
-    
-    sb.innerHTML += `
-      <div style="margin:6px 0;padding-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.1);">
-        <strong>${p.name}</strong> | 勝場: ${p.score || 0} | 連勝: ${p.consecWin || 0} ${statusHtml}
-      </div>
-    `;
-  });
-}
-
-function resetLocalState(){
-  if(roomRef) roomRef.off();
-  Object.values(localAudioCache).forEach(item => {
-    if(item.soundBlobUrl) URL.revokeObjectURL(item.soundBlobUrl);
-    if(item.victoryBlobUrl) URL.revokeObjectURL(item.victoryBlobUrl);
-  });
-  localAudioCache = {};
-  roomRef = null;
-  playerRef = null;
-  myChoice = "";
-  isProcessingRound = false;
-  lastProcessedRound = -1;
-}
-
-document.getElementById('btnEndGame').onclick = async ()=>{
-  if(roomRef && isHost){
-    await roomRef.remove();
-  }
-  resetLocalState();
-  if(audioCtx) { await audioCtx.close(); audioCtx = null; }
-  logDebug("結束遊戲並清除快取");
-  showPage("page1");
+$("nextBtn").onclick=function(){
+  if(!S.code) return;
+  roomRef(S.code).child("nextReady/"+S.myId).set(true)
+    .then(function(){ dbg("我撳咗下一輪"); hostAdvance(false); })
+    .catch(function(e){ dbg(fbErr(e,"下一輪")); });
+};
+$("forceNextBtn").onclick=function(){ dbg("房主強制去下一輪"); hostAdvance(true); };
+$("finishBtn").onclick=function(){
+  if(!S.code) return;
+  roomRef(S.code).child("finishReady/"+S.myId).set(true)
+    .then(function(){ dbg("我撳咗完成"); hostFinishIfReady(false); })
+    .catch(function(e){ dbg(fbErr(e,"完成")); });
+};
+$("startBtn").onclick=function(){
+  var room=S.room; if(!room||!isHost()) return;
+  var all=playersList(room);
+  var alive={},wins={};
+  all.forEach(function(p){ alive[p.id]=true; wins[p.id]=0; });
+  dbg("房主開始遊戲，模式："+MODES[room.mode]+"，"+all.length+" 人");
+  roomRef(S.code).update({
+    status:"choosing",setNumber:1,roundNumber:1,alive:alive,wins:wins,
+    streakId:null,streakCount:0,history:null,choices:null,
+    nextReady:null,finishReady:null,championId:null
+  }).catch(function(e){ dbg(fbErr(e,"開始遊戲")); });
 };
 
-document.getElementById('btnRecSound').onclick = ()=> startRecord("sound");
-document.getElementById('btnPlaySound').onclick = ()=> playLocalRecord("sound");
-document.getElementById('btnRecVictory').onclick = ()=> startRecord("victory");
-document.getElementById('btnPlayVictory').onclick = ()=> playLocalRecord("victory");
+/* ============ 畫面渲染 ============ */
+var lastLogKey="";
+function render(room){
+  var all=playersList(room), alive=aliveIds(room);
+  var choices=room.choices||{};
+  var chosenCount=alive.filter(function(id){return choices[id];}).length;
+  var logKey=[S.code,room.status,room.setNumber,room.roundNumber,all.length,alive.length,chosenCount].join("|");
+  if(logKey!==lastLogKey){
+    lastLogKey=logKey;
+    dbg("房 "+S.code+"｜狀態 "+room.status+"｜模式 "+(MODES[room.mode]||room.mode)+
+        "｜第 "+room.setNumber+" 鋪第 "+room.roundNumber+" 回合｜玩家 "+all.length+
+        " 人，存活 "+alive.length+" 人，已出拳 "+chosenCount+"/"+alive.length);
+  }
+  if(room.status==="lobby"){ showPage(2); renderLobby(room,all); }
+  else if(room.status==="finished"){ showPage(5); renderChampion(room,all); }
+  else if(alive.length&&chosenCount>=alive.length){ showPage(4); renderReveal(room,all,alive); }
+  else{ showPage(3); renderChoosing(room,all,alive,chosenCount); }
+  /* 房主檢查：係咪全員撳咗下一輪／完成 */
+  if(isHost()&&room.status==="choosing") hostAdvance(false);
+  if(isHost()&&room.status==="finished") hostFinishIfReady(false);
+}
+function renderLobby(room,all){
+  $("roomCode2").textContent=S.code;
+  var readyCount=all.filter(function(p){return p.ready;}).length;
+  $("lobbyCount").textContent="而家有 "+all.length+" / 8 人，"+readyCount+" 人已準備好";
+  var logs=Object.keys(room.logs||{}).map(function(k){return room.logs[k];})
+    .sort(function(a,b){return (a.at||0)-(b.at||0);});
+  $("lobbyLog").innerHTML = logs.length
+    ? logs.map(function(l){return '<div class="'+(l.kind==="ready"?"ready":"")+'">'+esc(l.text)+"</div>";}).join("")
+    : '<div class="empty">等緊玩家入房…</div>';
+  var lb=$("lobbyLog"); lb.scrollTop=lb.scrollHeight;
+  $("playerChips").innerHTML=all.map(function(p){
+    return '<span class="chip'+(p.id===S.myId?" me":"")+'"><span class="dot'+(p.online?" on":"")+'"></span>'+
+      esc(p.name)+(p.id===room.hostId?' <span class="tag">房主</span>':"")+
+      (p.ready?" ✅":" 🎙️")+"</span>";
+  }).join("");
+  var me=room.players[S.myId]||{};
+  var hasChoice=!!(S.localAudio.choice||me.audioChoice);
+  var hasWin=!!(S.localAudio.win||me.audioWin);
+  $("playChoiceBtn").disabled=!hasChoice;
+  $("playWinBtn").disabled=!hasWin;
+  $("stateChoice").textContent=hasChoice?"✅ 已錄好（唔滿意就撳上面重錄）":"未錄";
+  $("stateChoice").className="rec-state"+(hasChoice?" done":"");
+  $("stateWin").textContent=hasWin?"✅ 已錄好（唔滿意就撳上面重錄）":"未錄";
+  $("stateWin").className="rec-state"+(hasWin?" done":"");
+  if(me.ready) S.readyLogged=true;
+  /* 模式選擇 */
+  var grid=$("modeGrid");
+  grid.innerHTML=Object.keys(MODES).map(function(m){
+    return '<button class="mode-btn'+(room.mode===m?" sel":"")+'" data-mode="'+m+'"'+
+      (isHost()?"":" disabled")+">"+MODES[m]+"</button>";
+  }).join("");
+  grid.querySelectorAll(".mode-btn").forEach(function(b){
+    b.onclick=function(){
+      if(!isHost()) return;
+      roomRef(S.code).child("mode").set(b.dataset.mode)
+        .then(function(){ dbg("房主揀咗模式："+MODES[b.dataset.mode]); })
+        .catch(function(e){ dbg(fbErr(e,"揀模式")); });
+    };
+  });
+  $("modeHint").textContent=isHost()?"你係房主，揀好模式，等全部人準備好就開始。":
+    "房主揀緊模式，而家係「"+MODES[room.mode]+"」。";
+  var startBtn=$("startBtn");
+  startBtn.style.display=isHost()?"block":"none";
+  var canStart=all.length>=2&&all.every(function(p){return p.ready;});
+  startBtn.disabled=!canStart;
+  $("startHint").textContent=isHost()
+    ? (all.length<2?"至少要 2 個人先開到波，叫朋友入房啦（房號 "+S.code+"）"
+       : canStart?"全部人準備好，可以開始！"
+       : "等緊 "+all.filter(function(p){return !p.ready;}).map(function(p){return p.name;}).join("、")+" 錄音…")
+    : (me.ready?"你準備好啦，等房主開始遊戲…":"錄好兩段聲就會自動變成「已準備」");
+  $("hostTools2").style.display=isHost()?"block":"none";
+}
+function scoreLines(room,all){
+  return all.map(function(p){
+    var w=(room.wins&&room.wins[p.id])||0;
+    var extra="";
+    if(room.mode==="streak2")
+      extra = room.streakId===p.id&&room.streakCount?("（連贏 "+room.streakCount+" 鋪）"):"";
+    return "<div><b>"+esc(p.name)+"</b> 贏咗 "+w+" 鋪"+extra+
+      (p.id===S.myId?"（你）":"")+"</div>";
+  }).join("");
+}
+function renderChoosing(room,all,alive,chosenCount){
+  $("modeTitle3").textContent="🎲 "+MODES[room.mode]+" · 第 "+room.setNumber+" 鋪 · 第 "+room.roundNumber+" 回合";
+  $("scoreBox").innerHTML=scoreLines(room,all);
+  var hist=Object.keys(room.history||{}).map(function(k){return room.history[k];})
+    .sort(function(a,b){return (a.set-b.set)||(a.round-b.round);});
+  $("histBox").innerHTML=hist.length
+    ? hist.map(function(h){return "<div>"+esc(h.text)+"</div>";}).join("")
+    : '<div class="empty">（未有紀錄，第一回合加油！）</div>';
+  var hb=$("histBox"); hb.scrollTop=hb.scrollHeight;
+  var iAmAlive=alive.indexOf(S.myId)>=0;
+  var myChoice=(room.choices||{})[S.myId];
+  $("chooseTitle").textContent=iAmAlive?"出拳啦！":"你今鋪已被淘汰，觀戰中 👀";
+  document.querySelectorAll(".choice").forEach(function(b){
+    b.disabled=!iAmAlive;
+    b.classList.toggle("sel",myChoice===b.dataset.move);
+  });
+  var waitingNames=alive.filter(function(id){return !(room.choices||{})[id];})
+    .map(function(id){return nameOf(room,id);});
+  $("wait3").textContent = !iAmAlive
+    ? "等緊 "+waitingNames.join("、")+" 出拳（"+chosenCount+"/"+alive.length+"）"
+    : myChoice
+      ? "你出咗「"+MOVE[myChoice].label+"」，等緊 "+waitingNames.join("、")+"（"+chosenCount+"/"+alive.length+"）"
+      : "存活玩家："+alive.map(function(id){return nameOf(room,id);}).join("、");
+}
+function renderReveal(room,all,alive){
+  var res=computeResult(room); if(!res) return;
+  var key=S.code+"_"+room.setNumber+"_"+room.roundNumber;
+  var grid=$("revealGrid");
+  if(S.revealKey!==key){
+    S.revealKey=key;
+    dbg("全部存活玩家出齊拳："+res.alive.map(function(id){
+      return nameOf(room,id)+"="+MOVE[res.choices[id]].label;}).join("，"));
+    dbg("本機運算結果："+(res.draw?"打和，冇人淘汰"
+      : "淘汰 "+res.eliminated.map(function(id){return nameOf(room,id);}).join("、")+
+        (res.setWinner?"；"+nameOf(room,res.setWinner)+" 贏鋪":"")+
+        (res.champion?"；冠軍誕生":"")));
+    /* 次序：自己行先，其餘跟入房次序，每隔 0.8 秒揭一個 */
+    var order=alive.slice();
+    var meIdx=order.indexOf(S.myId);
+    if(meIdx>0){ order.splice(meIdx,1); order.unshift(S.myId); }
+    grid.innerHTML=order.map(function(id){
+      var mv=res.choices[id], out=res.eliminated.indexOf(id)>=0;
+      return '<div class="reveal'+(out?" out":"")+'" data-pid="'+esc(id)+'">'+
+        '<img src="'+MOVE[mv].img+'" alt="'+MOVE[mv].label+'" onerror="imgFallback(this)">'+
+        '<div class="nm">'+esc(nameOf(room,id))+(id===S.myId?"（你）":"")+"</div>"+
+        '<div class="mv">'+MOVE[mv].label+"</div>"+
+        '<span class="badge'+(out?" outb":"")+'">'+(res.draw?"打和":out?"被淘汰":"進入下一輪")+"</span></div>";
+    }).join("");
+    $("resultCard").style.visibility="hidden";
+    /* 跟返原本規格：先播晒存活玩家大合唱，播完自己張卡先出現，
+       其餘玩家再逐個隔 0.8 秒出現。 */
+    dbg("先播大合唱，播完先揭曉");
+    playChorus().then(function(){
+      if(S.revealKey!==key) return;
+      order.forEach(function(id,i){
+        setTimeout(function(){
+          if(S.revealKey!==key) return;
+          var el=grid.children[i];
+          if(el) el.classList.add("show");
+          dbg("揭曉："+nameOf(room,id)+" 出"+MOVE[res.choices[id]].label);
+          if(i===order.length-1)
+            setTimeout(function(){ $("resultCard").style.visibility="visible"; },450);
+        }, i*800);
+      });
+    });
+  }
+  var html="";
+  if(res.draw) html='<div class="big">🤝 打和！</div><div>大家出嘅拳分唔出勝負，冇人淘汰，呢個回合再嚟過。</div>';
+  else{
+    html='<div class="big">'+MOVE[res.winType].label+" 贏！</div>"+
+      "<div>✅ 進入下一輪："+res.survivors.map(function(id){return esc(nameOf(room,id));}).join("、")+"</div>"+
+      "<div>❌ 被淘汰："+res.eliminated.map(function(id){return esc(nameOf(room,id));}).join("、")+"</div>";
+    if(res.setWinner)
+      html+='<div class="big" style="margin-top:8px">🏅 '+esc(nameOf(room,res.setWinner))+" 贏咗呢鋪！</div>"+
+        (res.champion?"<div>冠軍已經誕生，撳下面去睇結果。</div>"
+                     :"<div>下一鋪全員復活再戰。</div>");
+  }
+  $("resultBox").innerHTML=html;
+  var nr=room.nextReady||{};
+  var readyCount=all.filter(function(p){return nr[p.id];}).length;
+  $("nextBtn").disabled=!!nr[S.myId];
+  $("nextBtn").textContent=res.champion?"睇最終結果 👑":"下一輪 ➜";
+  $("wait4").textContent=nr[S.myId]
+    ? "等緊其他人撳下一輪（"+readyCount+"/"+all.length+"）"
+    : "全部人撳咗先會一齊去下一輪（"+readyCount+"/"+all.length+"）";
+  $("hostTools4").style.display=isHost()?"block":"none";
+}
+function renderChampion(room,all){
+  var champ=room.players[room.championId];
+  $("champName").textContent=champ?champ.name:"—";
+  $("champMode").textContent="模式："+MODES[room.mode]+" · 共玩咗 "+room.setNumber+" 鋪";
+  var key=S.code+"_champ_"+room.championId;
+  if(S.champPlayedKey!==key){
+    S.champPlayedKey=key;
+    dbg("👑 冠軍："+(champ?champ.name:"?")+"，播放勝利宣言");
+    playDataUrl(champ&&champ.audioWin,"冠軍勝利宣言");
+  }
+  var fr=room.finishReady||{};
+  var readyCount=all.filter(function(p){return fr[p.id];}).length;
+  $("finishBtn").disabled=!!fr[S.myId];
+  $("wait5").textContent=fr[S.myId]
+    ? "等緊其他人撳完成（"+readyCount+"/"+all.length+"），齊人就會清除成間房"
+    : "全部人撳咗完成，房間資料就會喺 Firebase 清除晒（"+readyCount+"/"+all.length+"）";
+  $("hostTools5").style.display=isHost()?"block":"none";
+}
+
+/* ============ 啟動：重新整理後自動返入同一間房 ============ */
+function restoreSession(){
+  var saved=null;
+  try{ saved=JSON.parse(sessionStorage.getItem("bao_session")||"null"); }catch(e){}
+  if(saved&&saved.code&&saved.myId){
+    dbg("發現之前嘅房間 "+saved.code+"，嘗試恢復…");
+    roomRef(saved.code).once("value").then(function(snap){
+      var room=snap.val();
+      if(room&&room.players&&room.players[saved.myId]){
+        $("nameInput").value=saved.myName||"";
+        enterRoom(saved.code,saved.myId,saved.myName);
+        dbg("已恢復入房，身份："+saved.myName);
+      }else{
+        dbg("之前間房已經唔存在，清除本機記錄");
+        clearSession();
+      }
+    }).catch(function(e){ dbg("恢復房間失敗："+e.message); clearSession(); });
+  }
+}
+(function init(){
+  dbg("包剪揼遊戲載入完成");
+  if(initFirebase()){ restoreSession(); return; }
+  dbg("重新載入 Firebase SDK…");
+  loadScript("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js")
+    .then(function(){ return loadScript("https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"); })
+    .then(function(){
+      if(initFirebase()){ setMsg("msg1",""); restoreSession(); }
+      else setMsg("msg1","Firebase 載入失敗，請檢查網絡再重新整理。","err");
+    })
+    .catch(function(e){
+      dbg("❌ "+e.message);
+      setMsg("msg1","Firebase 載入失敗，請檢查網絡再重新整理。","err");
+    });
+})();
 </script>
 </body>
 </html>
