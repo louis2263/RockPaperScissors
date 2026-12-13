@@ -339,7 +339,7 @@ input:focus{border-color:var(--blue)}
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.13.3";
+var APP_VERSION = "v2026.12.13.4";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
 /* 版本號碼顯示：首頁標題下嘅徽章 + Debug 欄（每一頁都見到） */
@@ -540,6 +540,15 @@ function cleanupLocal(message){
   showPage(1);
   if(message) setMsg("msg1",message,"ok");
 }
+/* ============ 開房 / 入房：transaction 本機空值審計 ============
+   全個遊戲只有兩個 transaction：開房（下面）同入房（再下面）。
+   其餘寫入（標記 ready、房主推進狀態、下一輪／完成確認、清除房間）
+   全部係喺已訂閱房間之後，用 set/update/remove 寫自己或房主嘅欄位，
+   唔會讀本機值嚟決定中唔中止，所以唔受「本機未同步收到 null」影響。
+   兩個 transaction 嘅共同原則：update function 收到嘅值只係本機估計，
+   永遠唔可以憑佢斷定房間存唔存在；要傳回一個值等 Firebase 用伺服器
+   真值重跑 update function，最後以 committed snapshot（伺服器確認）
+   嚟判斷成功定失敗。 */
 $("createBtn").onclick = function(){
   if(!db){ setMsg("msg1","Firebase 未連接到，請重新整理頁面再試。","err"); return; }
   var name = validName(); if(!name) return;
@@ -559,15 +568,33 @@ $("createBtn").onclick = function(){
     };
     room.players[myId]={name:name,joinedAt:now,online:true,ready:false,audioChoice:null,audioWin:null};
     room.logs["l"+now]={text:name+" 進入房間",kind:"join",at:now};
-    roomRef(code).transaction(function(cur){ return cur===null?room:undefined; })
+    var txTry=0;
+    dbg("開房第 "+tries+" 次嘗試，房號 "+code+"，等 Firebase 確認…");
+    roomRef(code).transaction(function(cur){
+      txTry++;
+      if(cur===null){
+        /* 本機估計冇房：傳回新房間。如果伺服器其實已經有呢間房，
+           Firebase 會用真值重跑呢個 function，唔會覆寫人哋間房。 */
+        dbg("開房 transaction 第 "+txTry+" 次：本機估計房號 "+code+" 未有人用，提交新房間等伺服器確認");
+        return room;
+      }
+      /* 本機估計已經有房（可能係真撞號，亦可能係舊快取）：
+         傳回原封不動嘅房間，等伺服器確認；如果伺服器其實冇房，
+         會用 null 重跑，上面就會建立新房。唔用 undefined 中止，
+         因為中止只憑本機估計，根本未問過伺服器。 */
+      dbg("開房 transaction 第 "+txTry+" 次：本機估計房號 "+code+" 已有房間（房主 "+(cur.hostId||"?")+"），傳回原值等伺服器確認，唔會改動佢");
+      return cur;
+    })
     .then(function(res){
-      cancelWatch();
-      if(res.committed){
-        btn.disabled=false; setMsg("msg1","");
-        dbg("開房成功，房號 "+code);
+      var snapRoom=res.snapshot.val();
+      dbg("開房 transaction 完成：committed="+res.committed+"，伺服器快照"+
+          (snapRoom?("有房間，房主="+(snapRoom.hostId||"?")):"係空"));
+      if(snapRoom&&snapRoom.hostId===myId){
+        cancelWatch(); btn.disabled=false; setMsg("msg1","");
+        dbg("開房成功，房號 "+code+"（Firebase 已確認）");
         enterRoom(code,myId,name);
-      }else if(tries<20){ dbg("房號 "+code+" 已有人用，換過第二個"); attempt(); }
-      else{ btn.disabled=false; setMsg("msg1","開唔到房，請再試一次。","err"); }
+      }else if(tries<20){ dbg("房號 "+code+" 伺服器確認已有人用，換過第二個"); attempt(); }
+      else{ cancelWatch(); btn.disabled=false; setMsg("msg1","開唔到房，請再試一次。","err"); }
     }).catch(function(e){ cancelWatch(); btn.disabled=false; setMsg("msg1",fbErr(e,"開房（未入到等候室，房間未建立）"),"err"); });
   })();
 };
@@ -579,55 +606,163 @@ $("joinBtn").onclick = function(){
   var btn=this; btn.disabled=true; setMsg("msg1","查緊房間 "+code+" …");
   var myId=newId(), now=Date.now();
   function joinFail(reason){
-    btn.disabled=false;
     dbg("入房被拒："+reason);
     setMsg("msg1",reason,"err");
   }
   function checkRoom(room){
-    if(!room) return "搵唔到房間 "+code+"（Firebase 入面真係冇呢間房），請檢查號碼啱唔啱，或者房主未開房／已經離開。";
-    if(room.status!=="lobby") return "呢間房已經開始咗遊戲，入唔到啦。";
+    if(!room) return "搵唔到房間 "+code+"（Firebase 伺服器確認冇呢間房），請檢查號碼啱唔啱，或者房主未開房／已經離開。";
     var ps=room.players||{}, ids=Object.keys(ps);
+    /* 同一個 playerId 重試（例如連撳兩下、網絡重送）：已經喺房入面就當成功，
+       唔好因為自己個名同自己重複、或者人數已滿而拒絕自己。 */
+    if(ps[myId]) return null;
+    if(room.status!=="lobby") return "呢間房已經開始咗遊戲，入唔到啦。";
     if(ids.length>=8) return "呢間房已經滿咗（上限 8 人）。";
     for(var i=0;i<ids.length;i++){
+      if(ids[i]===myId) continue;
       if(String(ps[ids[i]].name||"").trim().toLowerCase()===name.toLowerCase())
         return "房入面已經有人叫「"+name+"」，請改個名再入。";
     }
     return null;
   }
-  /* 關鍵修復：唔可以直接用 transaction 查房。
-     Firebase 第一次行 transaction 嗰陣，本機未有呢間房嘅資料，
-     會傳入 null；如果嗰陣就中止，會誤報「搵唔到房間」，根本未問過伺服器。
-     所以先用 once() 向伺服器讀一次：讀到先至知房間真係存唔存在，
-     讀唔到權限會喺 catch 度出 PERMISSION_DENIED，唔會扮搵唔到房。 */
+  /* 入房三步，缺一不可（v2026.12.13.3 實機證據：只做第一步唔夠，
+     once() 讀到房間存在之後，transaction 第一次仍然收到本機 null）：
+     1. once() 向伺服器預讀：分清楚搵唔到房／權限／已開始／滿員／重名；
+     2. 掛 value listener 等房間同步到本機先做 transaction，
+        咁 transaction 第一次收到嘅就係真房間，唔係本機空值；
+     3. transaction 入面永遠唔用 undefined 中止：收到 null 就傳回 null，
+        驗證唔通過就傳回原封不動嘅房間，兩者都會迫 Firebase 用伺服器
+        真值重跑或者確認，最後睇 committed snapshot 先下結論。
+        傳回 null 唔會建立新房（伺服器真係冇房就係刪除一個唔存在嘅
+        節點，乜都唔留低）；傳回原房間唔會覆寫（伺服器值唔同就會重跑）。
+     所以「房間被清除／搵唔到」只會喺伺服器讀取或 committed snapshot
+     真係空嗰陣先講，唔會再憑本機估計誤報。 */
   var cancelWatch=watchdog("入房","msg1");
-  roomRef(code).once("value").then(function(snap){
-    var problem=checkRoom(snap.val());
-    if(problem){ cancelWatch(); joinFail(problem); return null; }
-    dbg("房間 "+code+" 存在，加入緊…");
-    setMsg("msg1","房間 "+code+" 存在，加入緊…");
-    var failReason=null;
-    return roomRef(code).transaction(function(room){
-      failReason=null;
-      if(room===null){ failReason="房間 "+code+" 啱啱被清除咗，請叫房主重新開房。"; return; }
-      var p2=checkRoom(room);
-      if(p2){ failReason=p2; return; }
-      room.players=room.players||{};
-      room.players[myId]={name:name,joinedAt:now,online:true,ready:false,audioChoice:null,audioWin:null};
-      room.logs=room.logs||{};
-      room.logs["l"+now+"_"+myId]={text:name+" 進入房間",kind:"join",at:now};
-      return room;
-    }).then(function(res){
-      cancelWatch();
-      if(res.committed){
-        btn.disabled=false; setMsg("msg1","");
+  var syncHandler=null, transactionStarted=false;
+  function detachSync(){
+    if(syncHandler){ try{ roomRef(code).off("value",syncHandler); }catch(e){} syncHandler=null; }
+  }
+  function waitForSync(){
+    return new Promise(function(resolve,reject){
+      var done=false, nullTimer=null;
+      var hardTimer=setTimeout(function(){
+        if(done) return; done=true;
+        var e=new Error("等房間資料同步逾時"); e.syncTimeout=true; reject(e);
+      },15000);
+      function finish(snap){
+        if(done) return; done=true;
+        clearTimeout(hardTimer); if(nullTimer) clearTimeout(nullTimer);
+        resolve(snap);
+      }
+      syncHandler=function(snap){
+        var v=snap.val();
+        dbg("入房同步 listener 收到快照："+(v?("房間存在，狀態 "+v.status+"，玩家 "+
+            Object.keys(v.players||{}).length+" 人"):"暫時係空（可能係本機未同步，唔當房間被刪）"));
+        if(v){ finish(snap); return; }
+        /* 預讀明明話房間存在，快照卻係空：畀多 4 秒等伺服器快照到，
+           之後先交畀 transaction 向伺服器確認，唔會即刻誤報被清除。 */
+        if(!done&&!nullTimer){
+          dbg("同步快照暫時係空，等多陣伺服器快照…");
+          nullTimer=setTimeout(function(){ finish(snap); },4000);
+        }
+      };
+      roomRef(code).on("value",syncHandler,function(e){
+        if(done) return; done=true;
+        clearTimeout(hardTimer); if(nullTimer) clearTimeout(nullTimer);
+        reject(e);
+      });
+    });
+  }
+  (async function(){
+    try{
+      dbg("入房第 1 步：向伺服器查房間 "+code+" …");
+      var preSnap=await roomRef(code).once("value");
+      var preRoom=preSnap.val();
+      dbg("入房第 1 步結果："+(preRoom?("房間 "+code+" 存在，狀態 "+preRoom.status+
+          "，玩家 "+Object.keys(preRoom.players||{}).length+" 人"):"伺服器話冇呢間房"));
+      var problem=checkRoom(preRoom);
+      if(problem){ joinFail(problem); return; }
+      setMsg("msg1","房間 "+code+" 存在，同步緊房間資料…");
+      dbg("入房第 2 步：掛 listener 等房間同步到本機，先至做加入 transaction");
+      var syncSnap=await waitForSync();
+      dbg("入房第 2 步完成：同步快照"+(syncSnap.val()?"有房間資料":"仍然係空，交畀 transaction 向伺服器確認"));
+      setMsg("msg1","房間 "+code+" 存在，加入緊…");
+      dbg("入房第 3 步：開始加入 transaction（我嘅 playerId="+myId+"）");
+      transactionStarted=true;
+      var failReason=null, txTry=0;
+      var res=await roomRef(code).transaction(function(room){
+        txTry++;
+        failReason=null;
+        if(room===null){
+          dbg("入房 transaction 第 "+txTry+" 次：收到 null（本機未同步或者房間真係冇咗），"+
+              "唔中止、唔當被清除，傳回 null 等 Firebase 用伺服器真值重跑");
+          return null;
+        }
+        var ps=room.players||{};
+        dbg("入房 transaction 第 "+txTry+" 次：收到房間，狀態 "+room.status+
+            "，玩家 "+Object.keys(ps).length+" 人");
+        if(ps[myId]){
+          dbg("入房 transaction：我已經喺房入面（重試），傳回原房間等伺服器確認");
+          return room;
+        }
+        var p2=checkRoom(room);
+        if(p2){
+          failReason=p2;
+          dbg("入房 transaction：驗證唔通過（"+p2+"），傳回原封不動嘅房間等伺服器確認，唔會加我入去、唔會改任何資料");
+          return room;
+        }
+        room.players=ps;
+        room.players[myId]={name:name,joinedAt:now,online:true,ready:false,audioChoice:null,audioWin:null};
+        room.logs=room.logs||{};
+        room.logs["l"+now+"_"+myId]={text:name+" 進入房間",kind:"join",at:now};
+        dbg("入房 transaction：驗證通過，加入我（"+name+"）等伺服器確認");
+        return room;
+      });
+      var snapRoom=res.snapshot.val();
+      var iAmIn=!!(snapRoom&&snapRoom.players&&snapRoom.players[myId]);
+      dbg("入房 transaction 完成：committed="+res.committed+"，伺服器快照"+
+          (snapRoom?("有房間，玩家 "+Object.keys(snapRoom.players||{}).length+" 人，我"+(iAmIn?"已經喺入面":"唔喺入面")):"係空"));
+      if(iAmIn){
+        setMsg("msg1","");
         dbg("成功加入房間 "+code+"（Firebase 已確認）");
         enterRoom(code,myId,name);
-      }else joinFail(failReason||"入唔到房，請再試一次。");
-    });
-  }).catch(function(e){
-    cancelWatch(); btn.disabled=false;
-    setMsg("msg1",fbErr(e,"入房"),"err");
-  });
+      }else if(!snapRoom){
+        joinFail("房間 "+code+" 已經被清除咗（Firebase 伺服器確認冇呢間房），請叫房主重新開房。");
+      }else{
+        joinFail(failReason||checkRoom(snapRoom)||"入唔到房，請再試一次。");
+      }
+    }catch(e){
+      dbg("❌ 入房出錯："+((e&&e.message)||e)+((e&&e.code)?" ["+e.code+"]":""));
+      if(transactionStarted){
+        /* transaction 出錯唔代表冇寫入：先向伺服器確認我入咗未，
+           入咗就照入房；未入就清走自己個 player 節點，唔留幽靈玩家
+           阻住其他人開始（ready 永遠唔會變 true）。 */
+        try{
+          dbg("入房出錯後向伺服器確認我入咗房未…");
+          var chk=await roomRef(code).once("value");
+          var chkRoom=chk.val();
+          if(chkRoom&&chkRoom.players&&chkRoom.players[myId]){
+            dbg("伺服器確認我其實已經入咗房，照入等候室");
+            setMsg("msg1","");
+            enterRoom(code,myId,name);
+            return;
+          }
+          dbg("伺服器確認我未入到房，清走自己可能留低嘅 player 節點");
+          await roomRef(code).child("players/"+myId).remove();
+          dbg("已清走自己嘅 player 節點，冇幽靈玩家留低");
+        }catch(e2){
+          dbg("❌ 入房出錯後確認／清理失敗："+((e2&&e2.message)||e2));
+        }
+      }
+      if(e&&e.syncTimeout)
+        setMsg("msg1","等房間資料同步太耐，請檢查網絡再撳一次「加入房間」。","err");
+      else
+        setMsg("msg1",fbErr(e,"入房"),"err");
+    }finally{
+      detachSync();
+      cancelWatch();
+      btn.disabled=false;
+    }
+  })();
 };
 function leaveRoom(btn){
   if(!S.code){ clearSession(); showPage(1); return; }
