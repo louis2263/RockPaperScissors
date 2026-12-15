@@ -361,7 +361,7 @@ input:focus{border-color:var(--blue)}
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.13.9";
+var APP_VERSION = "v2026.12.15.10";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
 /* 版本號碼顯示：首頁標題下嘅徽章 + Debug 欄（每一頁都見到） */
@@ -597,6 +597,11 @@ function subscribe(code){
   roomRef(code).off();
   roomRef(code).on("value", function(snap){
     var room = snap.val();
+    if(isZombieRoom(room)){
+      dbg("房間 "+code+" 只剩斷線旗，係已刪房嘅空殼，清走佢");
+      roomRef(code).remove().catch(function(){});
+      room=null;
+    }
     if(!room){
       if(S.code===code && S.page>1){
         dbg("房間 "+code+" 已被清除，返去第一頁");
@@ -643,6 +648,23 @@ function cleanupLocal(message){
    永遠唔可以憑佢斷定房間存唔存在；要傳回一個值等 Firebase 用伺服器
    真值重跑 update function，最後以 committed snapshot（伺服器確認）
    嚟判斷成功定失敗。 */
+/* 幽靈房：房主刪房之後，某部客機先至斷線，佢預先登記嘅
+   onDisconnect 會寫返 players/<id>/online=false，令已刪嘅房
+   變成只剩 online 旗嘅空殼。真房一定有 hostId 同 status，
+   空殼兩樣都冇、玩家節點亦只得 online:false，一眼分得出。
+   見到空殼當房間已結束，並順手清走，唔留殘餘資料。 */
+function isZombieRoom(room){
+  if(!room||typeof room!=="object") return false;
+  if(room.hostId||room.status) return false;
+  var keys=Object.keys(room);
+  if(keys.length!==1||keys[0]!=="players") return false;
+  var ps=room.players||{}, ids=Object.keys(ps);
+  if(!ids.length) return false;
+  return ids.every(function(id){
+    var pl=ps[id]||{}, pk=Object.keys(pl);
+    return pk.length===1&&pk[0]==="online"&&pl.online===false;
+  });
+}
 $("createBtn").onclick = function(){
   if(!db){ setMsg("msg1","Firebase 未連接到，請重新整理頁面再試。","err"); return; }
   var name = validName(); if(!name) return;
@@ -666,7 +688,7 @@ $("createBtn").onclick = function(){
     dbg("開房第 "+tries+" 次嘗試，房號 "+code+"，等 Firebase 確認…");
     roomRef(code).transaction(function(cur){
       txTry++;
-      if(cur===null){
+      if(cur===null||isZombieRoom(cur)){
         /* 本機估計冇房：傳回新房間。如果伺服器其實已經有呢間房，
            Firebase 會用真值重跑呢個 function，唔會覆寫人哋間房。 */
         dbg("開房 transaction 第 "+txTry+" 次：本機估計房號 "+code+" 未有人用，提交新房間等伺服器確認");
@@ -704,6 +726,7 @@ $("joinBtn").onclick = function(){
     setMsg("msg1",reason,"err");
   }
   function checkRoom(room){
+    if(isZombieRoom(room)) return "搵唔到房間 "+code+"（呢間房已經結束，Firebase 只剩斷線空殼），請檢查號碼啱唔啱，或者叫房主重新開房。";
     if(!room) return "搵唔到房間 "+code+"（Firebase 伺服器確認冇呢間房），請檢查號碼啱唔啱，或者房主未開房／已經離開。";
     var ps=room.players||{}, ids=Object.keys(ps);
     /* 同一個 playerId 重試（例如連撳兩下、網絡重送）：已經喺房入面就當成功，
@@ -773,6 +796,10 @@ $("joinBtn").onclick = function(){
       var preRoom=preSnap.val();
       dbg("入房第 1 步結果："+(preRoom?("房間 "+code+" 存在，狀態 "+preRoom.status+
           "，玩家 "+Object.keys(preRoom.players||{}).length+" 人"):"伺服器話冇呢間房"));
+      if(isZombieRoom(preRoom)){
+        dbg("入房第 1 步：房間 "+code+" 係已刪房嘅空殼，清走佢先");
+        try{ await roomRef(code).remove(); }catch(e){}
+      }
       var problem=checkRoom(preRoom);
       if(problem){ joinFail(problem); return; }
       setMsg("msg1","房間 "+code+" 存在，同步緊房間資料…");
@@ -937,8 +964,53 @@ function measureBuffer(buf){
     }
   }
   var rms=count?Math.sqrt(sumSq/count):0;
+  /* activeRms：最響嗰一成 50ms 窗口嘅 RMS。錄音強制 3 秒，
+     但嗌「包剪揼」可能只佔半秒，其餘係靜音；用全段 RMS 計增益
+     會俾靜音拉低，細聲嗰把就拉唔夠大、俾其他聲蓋過。
+     用最響窗口先量到把聲本身有幾大。 */
+  var win=Math.max(1,Math.round(buf.sampleRate*0.05)), winRms=[];
+  for(var w0=0;w0<buf.length;w0+=win){
+    var wSum=0, wCount=0, wEnd=Math.min(buf.length,w0+win);
+    for(var ch2=0;ch2<buf.numberOfChannels;ch2++){
+      var d2=buf.getChannelData(ch2);
+      for(var j=w0;j<wEnd;j++){ wSum+=d2[j]*d2[j]; wCount++; }
+    }
+    if(wCount) winRms.push(Math.sqrt(wSum/wCount));
+  }
+  winRms.sort(function(a,b){return b-a;});
+  var topN=Math.max(1,Math.ceil(winRms.length*0.1)), topSum=0;
+  for(var t=0;t<topN&&t<winRms.length;t++) topSum+=winRms[t];
+  var activeRms=winRms.length?topSum/Math.min(topN,winRms.length):0;
+  /* robustPeak：第 99.5 百分位振幅。一下爆音／撞咪嘅單一樣本
+     唔應該封死成把聲嘅增益；持續嗌出嚟嘅峰值有好多樣本，
+     百分位量得到，單一爆音量唔到。 */
+  var absVals=[];
+  for(var ch3=0;ch3<buf.numberOfChannels;ch3++){
+    var d3=buf.getChannelData(ch3);
+    for(var k=0;k<d3.length;k++) absVals.push(d3[k]<0?-d3[k]:d3[k]);
+  }
+  absVals.sort(function(a,b){return a-b;});
+  var robustPeak=absVals.length?
+    absVals[Math.min(absVals.length-1,Math.floor(absVals.length*0.995))]:peak;
   return {duration:buf.duration, sampleRate:buf.sampleRate, channels:buf.numberOfChannels,
-          peak:peak, rms:rms, silent:(peak<0.02||rms<0.0008)};
+          peak:peak, robustPeak:robustPeak, rms:rms, activeRms:activeRms,
+          silent:(peak<0.02||rms<0.0008)};
+}
+/* 大合唱每把聲嘅正規化增益（純函數，方便驗算）：
+   以 activeRms 對準目標響度，增益上限 x24（舊版 x6，細聲錄音
+   拉唔夠）；peak 唔再硬封頂 0.95（一下爆音會令成把聲拉唔大），
+   改為容許入壓縮器前去到 2.0，由壓縮器壓返落嚟；封頂用
+   robustPeak 計，一下爆音唔會封死成把聲。
+   近乎靜音嘅錄音唔放大噪音，維持上限 x6 並出警告。 */
+function chorusGain(st){
+  var active=(st&&st.activeRms>0)?st.activeRms:(st?st.rms:0);
+  var gain=1;
+  if(active>0.0005) gain=0.25/active;
+  var cap=(st&&st.silent)?6:24;
+  gain=Math.max(0.25,Math.min(cap,gain));
+  var capPeak=st?(st.robustPeak>0?st.robustPeak:st.peak):0;
+  if(capPeak>0) gain=Math.min(gain,2.0/capPeak);
+  return gain;
 }
 function dbfs(v){ return v>0?(20*Math.log(v)/Math.LN10).toFixed(1)+"dBFS":"-∞dBFS"; }
 function statsText(st){
@@ -1627,11 +1699,21 @@ function playChorus(onDone){
          凍結：如果照排程，揭曉計時器會到時揭卡，音訊恢復後合唱先
          遲到播放，變成揭咗卡先播合唱。所以要等引擎真正 running
          先開播；等唔到就完全唔排程，唔留低遲到聲軌。 */
-      var waitStart=Date.now();
+      var waitStart=Date.now(), prompted=false;
       (function waitRunning(){
         if(finished) return;
         if(ctx.state==="running"){ startPlayback(playable); return; }
-        if(Date.now()-waitStart>2500){
+        /* 淘汰咗做觀眾、冇撳過掣嗰部機，瀏覽器可能暫停咗音訊引擎，
+           冇用戶手勢 resume 唔到。唔好靜靜雞跳過成段大合唱：
+           出提示叫佢撳一下畫面（全域 pointerdown 會 resume），
+           等耐少少先放棄，維持「播晒合唱先揭曉」。 */
+        if(!prompted){
+          prompted=true;
+          if(S.page===4) $("revealStatus").textContent=
+            "🔇 瀏覽器暫停咗聲音，撳一下畫面啟用大合唱，播完先揭曉…";
+          dbg("⚠️ 音訊引擎被暫停（"+ctx.state+"），已提示撳一下畫面啟用，等緊 resume…");
+        }
+        if(Date.now()-waitStart>7000){
           dbg("⚠️ 音訊引擎一直被瀏覽器暫停（"+ctx.state+"），今次大合唱唔排程播放，避免揭曉後先遲到出聲；可以撳「再播一次大合唱」");
           finish("音訊被暫停，跳過播放");
           return;
@@ -1648,10 +1730,10 @@ function playChorus(onDone){
     });
   function startPlayback(playable){
     if(finished) return;
-    /* 全部聲軌排同一個開始時間；每把聲按自己嘅 RMS 做音量正規化
-       （太細聲嘅拉大、太大聲嘅壓細，上限 +15.6dB 防噪音爆棚，
-       同時唔俾 peak 過載），再經壓縮器防疊聲爆音蓋過細聲嗰把。
-       「聽唔到某人」好多時唔係冇咗把聲，係佢太細聲被其他人蓋過。 */
+    /* 全部聲軌排同一個開始時間；每把聲按 activeRms 做音量正規化
+       （見 chorusGain：上限 x24、peak 交壓縮器處理），再經壓縮器
+       防疊聲爆音蓋過細聲嗰把。「聽唔到某人」好多時唔係冇咗把聲，
+       係佢太細聲被其他人蓋過。 */
     var comp=null;
     try{
       comp=ctx.createDynamicsCompressor();
@@ -1662,14 +1744,13 @@ function playChorus(onDone){
     var startAt=ctx.currentTime+0.06;
     playable.forEach(function(c){
       var st=c.stats||measureBuffer(c.buffer);
-      var gainVal=1;
-      if(st.rms>0.0005) gainVal=0.14/st.rms;
-      gainVal=Math.max(0.25,Math.min(6,gainVal));
-      if(st.peak>0) gainVal=Math.min(gainVal,0.95/st.peak);
+      var gainVal=chorusGain(st);
       var applied=gainVal/Math.sqrt(playable.length);
       dbg("🎵 聲軌排程 "+c.name+"（"+clipFingerprint(c.audio)+"）：peak "+
           (st.peak*100).toFixed(1)+"%（"+dbfs(st.peak)+"），RMS "+
-          (st.rms*100).toFixed(2)+"%（"+dbfs(st.rms)+"），正規化增益 x"+
+          (st.rms*100).toFixed(2)+"%（"+dbfs(st.rms)+"），activeRMS "+
+          ((st.activeRms||0)*100).toFixed(2)+"%（"+dbfs(st.activeRms||0)+
+          "），正規化增益 x"+
           gainVal.toFixed(2)+"（"+(gainVal>=1?"+":"")+
           (20*Math.log(gainVal)/Math.LN10).toFixed(1)+"dB），已排程同一時間播放");
       if(st.silent) dbg("⚠️ "+c.name+" 嗰段「包剪揼聲」近乎冇聲，就算拉大增益都可能聽唔清，請佢重錄大聲啲");
@@ -2131,7 +2212,11 @@ function restoreSession(){
     dbg("發現之前嘅房間 "+saved.code+"，嘗試恢復…");
     roomRef(saved.code).once("value").then(function(snap){
       var room=snap.val();
-      if(room&&room.players&&room.players[saved.myId]){
+      if(isZombieRoom(room)){
+        dbg("之前間房只剩斷線空殼，清走佢同本機記錄");
+        roomRef(saved.code).remove().catch(function(){});
+        clearSession();
+      }else if(room&&room.players&&room.players[saved.myId]){
         $("nameInput").value=saved.myName||"";
         enterRoom(saved.code,saved.myId,saved.myName);
         dbg("已恢復入房，身份："+saved.myName);
