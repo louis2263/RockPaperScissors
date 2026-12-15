@@ -22,7 +22,8 @@ function imgFallback(el){
   --ink:#2b2118; --paper:rgba(255,253,246,.94); --line:#2b2118;
   --red:#ff5a4e; --red-d:#d93a30; --teal:#0e9b8a; --teal-d:#07796b;
   --amber:#ffb703; --blue:#3a86ff; --muted:#6f6252; --ok:#12805c;
-  --debug-h:104px;
+  /* 內容向下移，露出底圖頂部嘅標題 artwork（每一頁一致） */
+  --title-space:clamp(108px,15.5dvh,148px);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;padding:0;overflow-x:clip}
@@ -30,7 +31,7 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{
   font-family:"PingFang HK","PingFang TC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;
   color:var(--ink); background:#ffe45e; min-height:100dvh; font-size:16px;
-  padding-bottom:calc(var(--debug-h) + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+  padding-bottom:calc(30px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
 }
 button,input{font:inherit}
 button{min-height:48px;cursor:pointer}
@@ -38,23 +39,17 @@ button:disabled{opacity:.45;cursor:not-allowed}
 img{max-width:100%}
 .bg{position:fixed;inset:0;z-index:-1;overflow:hidden;background:#ffe45e}
 .bg img{width:100%;height:100%;object-fit:cover;object-position:center top;display:block}
-.wrap{width:100%;max-width:560px;margin:0 auto;padding:10px 12px 18px}
+.wrap{width:100%;max-width:560px;margin:0 auto;padding:var(--title-space) 12px 18px}
 .page{display:none}
 .page.active{display:block}
 .card{
   background:var(--paper);border:3px solid var(--line);border-radius:18px;
   box-shadow:0 5px 0 rgba(43,33,24,.85);padding:14px;margin:10px 0;
 }
-h1{font-size:clamp(26px,7.5vw,34px);margin:2px 0;line-height:1.2;letter-spacing:.02em;text-align:center}
 h2{font-size:18px;margin:0 0 8px;line-height:1.3}
 .sub{text-align:center;color:var(--muted);margin:0 0 4px;font-size:14px;line-height:1.45}
-.version-line{text-align:center;margin:6px 0 2px}
-.version-badge{
-  display:inline-block;background:var(--amber);border:2px solid var(--line);
-  border-radius:999px;padding:2px 11px;font-size:13px;font-weight:800;
-  letter-spacing:.02em;box-shadow:0 2px 0 var(--line);
-}
 label.f{display:block;font-weight:700;font-size:15px;margin:12px 0 5px}
+.card>label.f:first-child{margin-top:2px}
 input[type=text],input[type=tel]{
   width:100%;min-height:48px;border:3px solid var(--line);border-radius:13px;
   padding:9px 12px;font-size:17px;background:#fff;color:var(--ink);outline:none;
@@ -155,32 +150,21 @@ input:focus{border-color:var(--blue)}
 #resultCard{scroll-margin-top:10px}
 .result{font-size:16px;line-height:1.6;overflow-wrap:anywhere}
 .result .big{font-size:20px;font-weight:900}
-.champ{text-align:center;padding:4px 0 0}
-.champ .crown{font-size:44px;line-height:1}
+.champ{text-align:center;padding:2px 0 0}
 .champ .name{font-size:clamp(28px,9vw,38px);font-weight:900;word-break:break-all;margin:4px 0;line-height:1.2}
 .host-tools{margin-top:12px;border-top:2px dashed #c9b896;padding-top:10px}
 .host-tools .btn{margin-top:6px}
 .leave-home{margin-top:12px}
-/* debug window: fixed bottom, body reserves space so it never covers content */
-#debug{
-  position:fixed;left:0;right:0;bottom:0;z-index:50;background:#171310;color:#d8f3c5;
-  border-top:3px solid var(--line);height:var(--debug-h);
-  padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));
-  display:flex;flex-direction:column;font-family:ui-monospace,Menlo,Consolas,monospace;
+/* 細小版本標籤：右下角，唔遮內容，方便確認手機跑緊邊個版本 */
+#versionLabel{
+  position:fixed;right:8px;z-index:40;pointer-events:none;
+  bottom:calc(6px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+  font-size:11px;font-weight:700;letter-spacing:.02em;color:rgba(43,33,24,.72);
+  background:rgba(255,253,246,.78);border-radius:999px;padding:2px 8px;
 }
-#debug.collapsed{height:36px}
-#debug .bar{display:flex;align-items:center;gap:6px;padding:3px 9px;flex:none}
-#debug .bar b{font-size:13px;color:#ffd166;margin-right:auto;white-space:nowrap}
-#debug .bar .debug-version{color:#ffe9b8;font-weight:700;font-size:12px}
-#debug .bar button{
-  min-height:30px;min-width:50px;border:1.5px solid #5a4a38;border-radius:8px;
-  background:#2a211a;color:#ffe9b8;font-size:13px;padding:3px 9px;
-}
-#debugLog{flex:1;overflow-y:auto;padding:1px 9px 7px;font-size:11.5px;line-height:1.45;white-space:pre-wrap;word-break:break-all}
-#debug.collapsed #debugLog{display:none}
 /* 細屏手機（闊度 380px 或以下） */
 @media (max-width:380px){
-  .wrap{padding:8px 10px 16px}
+  .wrap{padding:var(--title-space) 10px 16px}
   .card{padding:12px;margin:8px 0}
   .btn{font-size:16px}
   .roomcode b{font-size:36px}
@@ -192,7 +176,7 @@ input:focus{border-color:var(--blue)}
 }
 /* 矮屏／橫置手機：再壓縮高度，減少捲動 */
 @media (max-height:700px){
-  :root{--debug-h:88px}
+  :root{--title-space:clamp(92px,15dvh,116px)}
   .logbox{max-height:92px}
   .hist{max-height:88px}
   .choice img{max-width:74px}
@@ -200,9 +184,8 @@ input:focus{border-color:var(--blue)}
   .card{padding:12px}
 }
 @media (max-height:480px){
-  :root{--debug-h:72px}
-  .wrap{max-width:640px;padding-top:6px}
-  h1{font-size:24px}
+  :root{--title-space:54px}
+  .wrap{max-width:640px}
   .logbox{max-height:72px}
   .hist{max-height:64px}
   .choice img{max-width:60px}
@@ -210,7 +193,7 @@ input:focus{border-color:var(--blue)}
 }
 /* 大屏／桌面：畀返多少少呼吸空間 */
 @media (min-width:700px){
-  .wrap{padding:22px 16px 30px}
+  .wrap{padding:var(--title-space) 16px 30px}
   .card{padding:18px 18px;margin:14px 0}
 }
 </style>
@@ -223,9 +206,6 @@ input:focus{border-color:var(--blue)}
   <!-- 第一頁：入名 / 開房 / 入房 -->
   <section class="page active" id="page1">
     <div class="card">
-      <h1>包剪揼派對</h1>
-      <p class="sub">開房邀朋友，錄低把聲，一齊大合唱出拳！</p>
-      <div class="version-line"><span class="version-badge" id="versionBadge"></span></div>
       <label class="f" for="nameInput">你嘅名字</label>
       <input type="text" id="nameInput" maxlength="12" placeholder="例如：Louis" autocomplete="off">
       <button class="btn" id="createBtn">🏠 我做房主，開新房間</button>
@@ -305,7 +285,6 @@ input:focus{border-color:var(--blue)}
   <!-- 第四頁：大合唱 + 揭曉 -->
   <section class="page" id="page4">
     <div class="card">
-      <h2>🎵 包剪揼大合唱！</h2>
       <p class="reveal-status" id="revealStatus" aria-live="polite">大合唱播放中，播完先揭曉…</p>
       <div class="reveal-grid" id="revealGrid" data-count="0"></div>
       <div class="reveal-actions">
@@ -328,8 +307,6 @@ input:focus{border-color:var(--blue)}
   <section class="page" id="page5">
     <div class="card">
       <div class="champ">
-        <div class="crown">👑</div>
-        <div class="sub">最終勝利者</div>
         <div class="name" id="champName"></div>
         <p class="sub" id="champMode"></p>
       </div>
@@ -346,27 +323,18 @@ input:focus{border-color:var(--blue)}
 
 </main>
 
-<div id="debug">
-  <div class="bar">
-    <b>🐛 Debug <span class="debug-version" id="debugVersion"></span></b>
-    <button id="dbgCopy">複製</button>
-    <button id="dbgClear">清除</button>
-    <button id="dbgToggle">收起</button>
-  </div>
-  <div id="debugLog"></div>
-</div>
+<div id="versionLabel" aria-label="版本"></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.15.10";
+var APP_VERSION = "v2026.12.15.11";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
-/* 版本號碼顯示：首頁標題下嘅徽章 + Debug 欄（每一頁都見到） */
-$("versionBadge").textContent = "版本 " + APP_VERSION;
-$("debugVersion").textContent = APP_VERSION;
+/* 版本號碼顯示：右下角細標籤（每一頁都見到） */
+$("versionLabel").textContent = APP_VERSION;
 function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,function(c){
   return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
 /* 圖片：先用同目錄相對檔名（放喺 GitHub repo 根目錄就啱），
@@ -385,37 +353,13 @@ var MOVE = {paper:{label:"包",img:"paper.jpg",beats:"rock"},
             rock:{label:"揼",img:"rock.jpg",beats:"scissors"}};
 var MODES = {single:"一鋪定勝負",win2:"贏兩鋪",win3:"贏三鋪",streak2:"連贏兩鋪"};
 
-/* ============ Debug 視窗 ============ */
-var dbgLines = [];
+/* ============ 內部記錄（只寫 console，畫面冇 debug 視窗） ============ */
 function dbg(msg){
+  if(!window.console) return;
   var t = new Date();
   var ts = [t.getHours(),t.getMinutes(),t.getSeconds()].map(function(n){return String(n).padStart(2,"0");}).join(":");
-  var line = "["+ts+"] "+msg;
-  dbgLines.push(line); if(dbgLines.length>300) dbgLines.shift();
-  var box = $("debugLog");
-  box.textContent = dbgLines.join("\n");
-  box.scrollTop = box.scrollHeight;
-  if(window.console) console.log(line);
+  console.log("["+ts+"] "+msg);
 }
-$("dbgClear").onclick = function(){ dbgLines=[]; $("debugLog").textContent=""; };
-$("dbgToggle").onclick = function(){
-  var d = $("debug"), collapsed = d.classList.toggle("collapsed");
-  /* 收起時固定 36px；展開時清除 inline 值，交返 CSS 按屏幕高度決定 */
-  document.documentElement.style.setProperty("--debug-h", collapsed?"36px":"");
-  this.textContent = collapsed?"展開":"收起";
-};
-$("dbgCopy").onclick = function(){
-  var text = dbgLines.join("\n"), btn = this;
-  function done(){ btn.textContent="已複製"; setTimeout(function(){btn.textContent="複製";},1500); }
-  if(navigator.clipboard && navigator.clipboard.writeText){
-    navigator.clipboard.writeText(text).then(done).catch(function(){ fallbackCopy(); });
-  } else fallbackCopy();
-  function fallbackCopy(){
-    var ta=document.createElement("textarea"); ta.value=text; document.body.appendChild(ta);
-    ta.select(); try{ document.execCommand("copy"); }catch(e){}
-    document.body.removeChild(ta); done();
-  }
-};
 
 /* ============ Firebase ============ */
 var firebaseConfig = {
@@ -1154,7 +1098,7 @@ function record(kind){ /* kind: choice | win */
     };
     rec.onerror=function(e){
       dbg("❌ MediaRecorder 出錯（"+label+"）："+errText(e&&e.error?e.error:e));
-      setMsg("msg2","錄音出錯，請再錄一次；如果重複出錯，影低 debug 畀我睇。","err");
+      setMsg("msg2","錄音出錯，請再錄一次；如果重複出錯，影低呢個畫面畀我睇。","err");
     };
     rec.onstop=function(){
       trackDiag(stream,"錄音停止、關咪之前");
@@ -1280,7 +1224,7 @@ function playViaHtmlAudio(dataUrl,label,opts){
       settled=true; clearTimeout(timer);
       var m=a.error?("code "+a.error.code+" "+(a.error.message||"")):"未知錯誤";
       dbg("❌ HTMLAudio 載入失敗（"+label+"）："+m);
-      if(opts.msgId) setMsg(opts.msgId,"播唔到「"+label+"」（HTMLAudio："+m+"）。請重錄一段再試聽，唔得就影低 debug 畀我。","err");
+      if(opts.msgId) setMsg(opts.msgId,"播唔到「"+label+"」（HTMLAudio："+m+"）。請重錄一段再試聽，唔得就影低呢個畫面畀我。","err");
     };
     a.src=dataUrl;
     var pr=a.play();
@@ -1689,7 +1633,7 @@ function playChorus(onDone){
             return c.name+"（"+(c.skipReason||"未知原因")+"）";}).join("、")):"，齊人齊聲"));
       if(skipped.length&&S.page===4)
         $("revealStatus").textContent="⚠️ "+skipped.map(function(c){return c.name;}).join("、")+
-          " 把聲載入唔到（詳情睇 Debug），其餘把聲照播，播完先揭曉…";
+          " 把聲載入唔到，其餘把聲照播，播完先揭曉…";
       if(!playable.length){
         dbg("🎵 大合唱開始：冇任何一把聲可以播");
         later(function(){finish("冇音訊");},300);
