@@ -61,14 +61,16 @@ img{max-width:100%}
   }
 }
 .cover-stage>img{width:100%;height:100%;display:block;object-fit:cover}
-/* 原圖第三個金字係錯字：用真字體「揼」連同藍天色遮罩疊住，
-   位置按原圖標題第三字（約 x 59%–93%、y 5%–20%）對位。 */
+/* 原圖第三個金字係錯字：用真字體「揼」連同藍天色遮罩疊住。
+   字盒對齊標題第三字（約 x 57%–84%、y 4.4%–16.8%，同包、剪
+   同一條標題帶），字體大小亦同包、剪差唔多高，唔好遮住下面
+   ROCK PAPER SCISSORS。遮罩就向右伸展，覆蓋埋錯字右邊嘅花邊。 */
 .cover-fix{
-  position:absolute;left:59%;top:5.1%;width:35.5%;height:13.6%;
+  position:absolute;left:57%;top:4.4%;width:27%;height:12.4%;
   display:grid;place-items:center;transform:rotate(-2deg);pointer-events:none;
 }
 .cover-fix::before{
-  content:"";position:absolute;inset:-9% -7% -9% -8%;
+  content:"";position:absolute;inset:-4% -48% -11% -3%;
   /* 用封面圖本身左上角藍天做模糊修補底，再疊藍色同紙碎，
      邊緣羽化，唔會剩低一塊生硬色塊。 */
   background-image:
@@ -84,13 +86,13 @@ img{max-width:100%}
   background-position:0 0,0 0,0 0,0 0,0 0,0 0,4% 0,4% 0;
   background-repeat:no-repeat;
   filter:blur(2px) saturate(1.08);
-  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,#000 54%,rgba(0,0,0,.92) 68%,transparent 88%);
-          mask-image:radial-gradient(ellipse at 50% 50%,#000 54%,rgba(0,0,0,.92) 68%,transparent 88%);
+  -webkit-mask-image:radial-gradient(ellipse at 50% 50%,#000 62%,rgba(0,0,0,.95) 76%,transparent 92%);
+          mask-image:radial-gradient(ellipse at 50% 50%,#000 62%,rgba(0,0,0,.95) 76%,transparent 92%);
 }
 .cover-fix span{
   position:relative;
   font-family:"PingFang HK","Noto Sans HK","Microsoft JhengHei","Noto Sans TC",sans-serif;
-  font-size:calc(var(--cover-w)*.272);font-weight:900;line-height:.95;letter-spacing:0;
+  font-size:calc(var(--cover-w)*.226);font-weight:900;line-height:.95;letter-spacing:0;
   color:#ffd83d;
   background:linear-gradient(180deg,#fff8b5 0%,#ffe45e 30%,#ffb703 62%,#f59e0b 82%,#ffdf6b 100%);
   -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
@@ -411,7 +413,7 @@ input:focus{border-color:var(--blue)}
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.31.1";
+var APP_VERSION = "v2026.12.31.2";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
 /* 版本號碼顯示：右下角細標籤（每一頁都見到） */
