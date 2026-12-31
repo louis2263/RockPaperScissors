@@ -228,6 +228,20 @@ input:focus{border-color:var(--blue)}
 .host-tools{margin-top:12px;border-top:2px dashed #c9b896;padding-top:10px}
 .host-tools .btn{margin-top:6px}
 .leave-home{margin-top:12px}
+/* 錯誤提示：頂部紅 banner，可撳 ✕ 關閉；冇 debug 視窗、冇預留位 */
+#errorBanner{
+  position:fixed;top:0;left:0;right:0;z-index:90;display:none;
+  align-items:flex-start;gap:8px;
+  padding:calc(10px + env(safe-area-inset-top,0px)) 12px 10px;
+  background:#c62828;color:#fff;font-size:15px;font-weight:700;line-height:1.45;
+  box-shadow:0 4px 16px rgba(0,0,0,.35);overflow-wrap:anywhere;
+}
+#errorBanner.show{display:flex}
+#errorBannerText{flex:1;min-width:0}
+#errorBannerClose{
+  flex:none;min-height:36px;min-width:44px;border:2px solid rgba(255,255,255,.85);
+  border-radius:10px;background:transparent;color:#fff;font-weight:900;padding:4px 10px;
+}
 /* 細小版本標籤：右下角，唔遮內容，方便確認手機跑緊邊個版本 */
 #versionLabel{
   position:fixed;right:8px;z-index:80;pointer-events:none;
@@ -406,6 +420,7 @@ input:focus{border-color:var(--blue)}
 
 </main>
 
+<div id="errorBanner" role="alert"><span id="errorBannerText"></span><button id="errorBannerClose" type="button" aria-label="關閉錯誤提示">✕</button></div>
 <div id="versionLabel" aria-label="版本"></div>
 
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
@@ -413,7 +428,7 @@ input:focus{border-color:var(--blue)}
 <script>
 "use strict";
 /* ============ 版本號碼（每次更新只改呢一個值） ============ */
-var APP_VERSION = "v2026.12.31.2";
+var APP_VERSION = "v2026.12.31.3";
 /* ============ 基本工具 ============ */
 var $ = function(id){ return document.getElementById(id); };
 /* 版本號碼顯示：右下角細標籤（每一頁都見到） */
@@ -449,6 +464,25 @@ function dbg(msg){
   var ts = [t.getHours(),t.getMinutes(),t.getSeconds()].map(function(n){return String(n).padStart(2,"0");}).join(":");
   console.log("["+ts+"] "+msg);
 }
+/* 錯誤喺頂部紅 banner 顯示（取代 debug 視窗），撳 ✕ 關閉 */
+function showErrorBanner(msg){
+  var b=$("errorBanner"), t=$("errorBannerText");
+  if(!b||!t) return;
+  t.textContent="⚠️ "+msg;
+  b.classList.add("show");
+}
+$("errorBannerClose").onclick=function(){ $("errorBanner").classList.remove("show"); };
+window.addEventListener("error",function(ev){
+  var m=(ev&&ev.message)||"發生未知錯誤";
+  dbg("❌ 未處理錯誤："+m);
+  showErrorBanner("出咗問題："+m+"（可以重新整理頁面再試）");
+});
+window.addEventListener("unhandledrejection",function(ev){
+  var r=ev&&ev.reason;
+  var m=(r&&r.message)||String(r||"發生未知錯誤");
+  dbg("❌ 未處理 Promise 錯誤："+m);
+  showErrorBanner("出咗問題："+m+"（可以重新整理頁面再試）");
+});
 
 /* ============ Firebase ============ */
 var firebaseConfig = {
@@ -489,14 +523,16 @@ function fbErr(e, where){
   var m = (e && e.message) || String(e);
   var code = (e && e.code) ? " ["+e.code+"]" : "";
   dbg("❌ "+where+" 失敗："+m+code);
+  var text;
   if(isPermissionErr(e)){
     dbg("❌❌ PERMISSION_DENIED：Firebase 規則唔容許呢個操作，唔係房間唔存在！"+
         "請去 Firebase Console → Build → Realtime Database → Rules，確認有開放 rooms/$code 讀寫，改完要撳 Publish。");
-    return "Firebase 規則唔容許（PERMISSION_DENIED），唔係房號錯。請去 Firebase Console → Realtime Database → Rules，"+
+    text = "Firebase 規則唔容許（PERMISSION_DENIED），唔係房號錯。請去 Firebase Console → Realtime Database → Rules，"+
            "確認 rooms/$code 容許讀寫（.read 同 .write 都要 true），改完撳 Publish 再試。";
-  }
-  if(/network|offline|unavailable/i.test(m)) return "網絡好似斷咗，請檢查連線再試。";
-  return "出咗問題："+m;
+  }else if(/network|offline|unavailable/i.test(m)) text = "網絡好似斷咗，請檢查連線再試。";
+  else text = "出咗問題："+m;
+  showErrorBanner(where+"失敗："+text);
+  return text;
 }
 /* 寫入太耐未收到 Firebase 確認就出聲，唔好扮成功 */
 function watchdog(label,msgId,ms){
